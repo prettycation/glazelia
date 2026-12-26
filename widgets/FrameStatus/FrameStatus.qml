@@ -6,6 +6,7 @@ import Yasb
 import Yasb.Bar
 import Yasb.Themes
 import "../FrameNotifications"
+import "../Shared"
 
 // Caelestia's status icons: sound (with the microphone), network, Bluetooth and battery stacked in one pill on a vertical bar. Each icon has
 // its own popout in the bar's shared panel (Popout.qml, via `popoutParts` in frame.qml), shown beside it. Scroll over
@@ -69,9 +70,7 @@ Item {
         id: network
     }
 
-    WifiNetworks {
-        id: wifi
-    }
+    readonly property WifiNetworks wifi: WifiStore.wifi
 
     BluetoothMonitor {
         id: bluetooth
@@ -661,6 +660,9 @@ Item {
 
                 popout: Component {
                     ColumnLayout {
+                        // The shared service runs for the loaded network panel, including its exit animation.
+                        WifiDemand { active: true }
+
                         spacing: 10
 
                         Header {

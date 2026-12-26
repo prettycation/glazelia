@@ -10,6 +10,7 @@ import Yasb.Common
 import Yasb.Themes
 import "../../layouts"
 import "../FrameWelcome"
+import "../Shared"
 
 // Caelestia's utilities: a control centre like Windows' quick settings (tiles and the battery), the power
 // mode and a Pomodoro timer in a panel that grows out of the lower end of a side bar while the
@@ -60,9 +61,9 @@ Item {
         }
     }
 
-    WifiNetworks {
-        id: wifi
-    }
+    readonly property WifiNetworks wifi: WifiStore.wifi
+
+    WifiDemand { active: drawer.visible }
 
     BluetoothMonitor {
         id: bluetooth
