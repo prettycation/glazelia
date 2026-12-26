@@ -171,13 +171,7 @@ Item {
             required property int index
             readonly property int lineIndex: scene.current - index
             readonly property var line: scene.score[lineIndex] ?? null
-            readonly property real fadeStart: {
-                if (!line)
-                    return 0
-                const next = scene.score[lineIndex + 1]
-                return Math.min(line.end + .55, next ? next.start - .14 : Infinity)
-            }
-            readonly property real fade: line ? scene.ramp((scene.position - fadeStart) / .25) : 1
+            readonly property real fade: line ? scene.ramp((scene.position - line.fadeStart) / .25) : 1
 
             anchors.fill: parent
             opacity: 1 - fade

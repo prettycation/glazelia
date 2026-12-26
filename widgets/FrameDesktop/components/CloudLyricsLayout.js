@@ -60,7 +60,8 @@ function estimatedUnits(line) {
 
 function layout(lines, duration) {
     const result = []
-    for (const line of lines) {
+    for (let index = 0; index < lines.length; index++) {
+        const line = lines[index]
         if (!line.words.trim())
             continue
         const timed = line.timedUnits?.length ? line.timedUnits : line.characterUnits
@@ -112,9 +113,21 @@ function layout(lines, duration) {
             cursor += length
         }
         const start = Math.min(line.at, tokens[0].start)
-        const end = Math.max(...tokens.map(token => token.end))
-        result.push({ start, end: duration > start ? Math.min(duration, end) : end, rows, timed: !!timed?.length })
+        const sungEnd = Math.max(...tokens.map(token => token.end))
+        const trackEnd = duration > start ? duration : Infinity
+        const nextLine = lines[index + 1]
+        const last = tokens[tokens.length - 1]
+
+        // Only line-synced lyrics need a sustained ending inferred from the next cue.
+        if (!timed?.length && nextLine && nextLine.words.trim())
+            last.end = Math.max(last.end, Math.min(trackEnd, nextLine.at - .14, sungEnd + 4))
+
+        const explicitBlank = !timed?.length && nextLine && !nextLine.words.trim()
+        const fadeStart = Math.min(trackEnd, Math.max(sungEnd, last.end)) + .55
+        result.push({ start, fadeStart: explicitBlank ? Math.min(fadeStart, nextLine.at) : fadeStart, rows })
     }
+    for (let index = 0; index + 1 < result.length; index++)
+        result[index].fadeStart = Math.min(result[index].fadeStart, result[index + 1].start - .14)
     return result
 }
 
