@@ -138,7 +138,7 @@ Item {
         if (update.source === "scoop")
             return inventory.scoop.filter(app => app.id.toLowerCase() === update.id.toLowerCase()).length === 1
                 && inventory.scoop.some(app => app.id.toLowerCase() === update.id.toLowerCase() && app.known && !app.held)
-        if (update.source !== "winget" || inventory.trackingError)
+        if (update.source !== "winget" || inventory.trackingError || inventory.scoopOwnershipIncomplete)
             return false
         if (!inventory.tracked.some(app => app.id.toLowerCase() === update.id.toLowerCase()
                 && app.version === update.installedVersion))
@@ -637,7 +637,9 @@ Item {
                         Label {
                             Layout.fillWidth: true
                             text: updatesColumn.busy ? qsTr("Checking…")
-                                : updatesColumn.waiting > 0 ? qsTr("%1 waiting").arg(updatesColumn.waiting)
+                                : updatesColumn.waiting > 0 ? (utilities.inventory?.scoopErrors?.length > 0
+                                    ? qsTr("%1 waiting · partial").arg(updatesColumn.waiting) : qsTr("%1 waiting").arg(updatesColumn.waiting))
+                                : utilities.inventory?.scoopErrors?.length > 0 ? qsTr("Some Scoop metadata unavailable")
                                 : inventoryCheck.error || inventoryCheck.exitCode !== 0 || utilities.inventory?.trackingError ? qsTr("Package ownership unavailable")
                                 : themeCheck.error || themeCheck.exitCode !== 0 ? qsTr("Theme check failed")
                                 : updates.checked.getTime() > 0

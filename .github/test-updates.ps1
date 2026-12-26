@@ -76,6 +76,62 @@ foreach ($id in 'ordinary','publisher.adminapp','oldadmin','nonportable','global
 }
 Assert (($invocations -join ';') -eq 'scoop update ordinary;sudo scoop update publisher.adminapp;sudo scoop update oldadmin;sudo scoop update nonportable;sudo scoop update globalapp --global') 'per-package sudo dispatch'
 Remove-Item Function:sudo, Function:scoop
+# Reproduce a legacy Windows PowerShell parser failure with actual UTF-8 JSONC.
+$utf8 = [System.Text.UTF8Encoding]::new($false)
+$configDir = Join-Path $env:XDG_CONFIG_HOME 'scoop'
+New-Item -ItemType Directory -Force $configDir | Out-Null
+$rootJson = ConvertTo-Json -InputObject $env:SCOOP -Compress
+$configPath = Join-Path $configDir 'config.json'
+[IO.File]::WriteAllText($configPath, ('{ /* config */ "root_path": ' + $rootJson + ', }'), $utf8)
+Assert ((Read-Json $configPath).root_path -eq $env:SCOOP) 'JSONC Scoop configuration with trailing comma'
+$label = [string][char]0x6d4b + [char]0x8bd5
+Add-Fixture 'jsonc' 'margin' $false $true
+$jsoncInstalled = Join-Path $env:SCOOP 'apps/jsonc/current/manifest.json'
+$jsoncLatest = Join-Path $env:SCOOP 'buckets/margin/bucket/a/jsonc.json'
+$fixtureJson = @'
+{
+    // Windows PowerShell 5.1 rejects this comment.
+    "version": "1",
+    "url": "https://example.test/path//file",
+    "description": "literal /* no comment */ and escaped \"quote\",}",
+    "shortcuts": [["sample.exe", "__LABEL__",],],
+    "admin": false,
+}
+'@
+[IO.File]::WriteAllText($jsoncInstalled, $fixtureJson.Replace('__LABEL__', $label), $utf8)
+[IO.File]::WriteAllText($jsoncLatest, '{ "version": "2", /* preserve elevation */ "admin": true, }', $utf8)
+$data = Read-Json $jsoncInstalled
+Assert ($data.url -eq 'https://example.test/path//file' -and $data.description -eq 'literal /* no comment */ and escaped "quote",}') 'JSONC normalization preserves quoted URL and script text'
+Assert ($data.shortcuts[0][1] -eq $label) 'UTF-8 Chinese shortcut alias survives JSONC parsing'
+$diagnostics = New-ScoopDiagnostics
+$apps = @(Get-ScoopApps $diagnostics)
+$entry = $apps | Where-Object id -eq 'jsonc'
+Assert ($entry.known -and $entry.admin -and $entry.aliases -contains $label -and $diagnostics.errors.Count -eq 0) 'JSONC manifests retain Unicode ownership and administrator flags'
+
+# A malformed bucket file must not abort other apps or discard ownership.
+Add-Fixture 'brokenbucket' 'margin' $false $true
+$brokenLatest = Join-Path $env:SCOOP 'buckets/margin/bucket/a/brokenbucket.json'
+[IO.File]::WriteAllText($brokenLatest, '{"version":"2","admin": [true false]}', $utf8)
+$diagnostics = New-ScoopDiagnostics
+$apps = @(Get-ScoopApps $diagnostics)
+$broken = $apps | Where-Object id -eq 'brokenbucket'
+Assert ($broken -and !$broken.known -and $broken.aliases -contains 'brokenbucket') 'malformed latest manifest skipped but Scoop ownership retained'
+Assert (($apps | Where-Object id -eq 'ordinary').known -and !$diagnostics.ownershipIncomplete) 'broken bucket manifest does not stop healthy packages or WinGet ownership'
+Assert (($diagnostics.errors -join ';').Contains($brokenLatest)) 'diagnostics identify invalid bucket file without its contents'
+$inventoryResult = & $script -Mode Inventory | ConvertFrom-Json
+Assert ($inventoryResult.scoop.Count -eq 8 -and $inventoryResult.scoopErrors.Count -gt 0 -and !$inventoryResult.scoopOwnershipIncomplete) 'Inventory returns one valid JSON object and healthy packages despite corrupt JSON'
+
+# An invalid current manifest must not fall back to stale elevation or unknown aliases.
+Add-Fixture 'brokeninstalled' 'main' $false $false
+$brokenCurrent = Join-Path $env:SCOOP 'apps/brokeninstalled/current/scoop-manifest.json'
+[IO.File]::WriteAllText($brokenCurrent, '{"version":"1","shortcuts": [ "a" "b" ]}', $utf8)
+$diagnostics = New-ScoopDiagnostics
+$apps = @(Get-ScoopApps $diagnostics)
+$broken = $apps | Where-Object id -eq 'brokeninstalled'
+Assert ($broken -and !$broken.known -and $diagnostics.ownershipIncomplete) 'invalid modern installed manifest is not replaced by stale legacy metadata'
+Assert (($apps | Where-Object id -eq 'ordinary').known) 'healthy Scoop updates survive corrupt installed metadata'
+$inventory = @{scoop=$apps;tracked=$records;trackingError='';scoopOwnershipIncomplete=$diagnostics.ownershipIncomplete}
+Assert (-not (Test-WingetOwner $inventory 'Vendor.WingetOnly' '2' 'WinGet Only')) 'WinGet fails closed when Scoop ownership cannot be verified'
 # Identity and URL are checked against source; no destructive theme installation in CI.
 $manifest = Get-Content (Join-Path $PSScriptRoot '../manifest.json') -Raw | ConvertFrom-Json
 Assert ($manifest.id -eq 'prettycation.glazelia' -and $manifest.version -ge 5) 'fork identity and version'
