@@ -855,8 +855,8 @@ ColumnLayout {
 
                     Repeater {
                         model: [
-                            { glyph: "arrow_downward", rate: monitors.item?.network.data?.downloadRate ?? 0 },
-                            { glyph: "arrow_upward", rate: monitors.item?.network.data?.uploadRate ?? 0 }
+                            { glyph: "arrow_downward", rate: monitors.item?.network?.data?.downloadRate ?? 0 },
+                            { glyph: "arrow_upward", rate: monitors.item?.network?.data?.uploadRate ?? 0 }
                         ]
 
                         delegate: RowLayout {
@@ -1017,7 +1017,7 @@ ColumnLayout {
                     color: dashboard.trackColor
 
                     Rectangle {
-                        width: parent.width * Math.min(1, player.position / Math.max(1, player.duration))
+                        width: parent.width * Math.min(1, dashboard.playhead / Math.max(1, player.duration))
                         height: parent.height
                         radius: 1.5
                         color: dashboard.accentColor
@@ -1030,7 +1030,7 @@ ColumnLayout {
 
                     Label {
                         Layout.preferredWidth: 40
-                        text: player.duration > 0 ? dashboard.timeText(player.position) : ""
+                        text: player.duration > 0 ? dashboard.timeText(dashboard.playhead) : ""
                         color: dashboard.tertiaryColor
                         font.pixelSize: 10
                     }

@@ -11,6 +11,7 @@ import Yasb.Bar
 import Yasb.Themes
 import "../../layouts"
 import "../FrameWelcome"
+import "../Shared"
 
 // A dashboard that grows down out of a top bar, like Caelestia's: weather, you, the time, a calendar, CPU, memory and
 // GPU, and what's playing. Resting the pointer on the middle of the bar opens it until the pointer leaves; the hotkey
@@ -167,7 +168,6 @@ Item {
         if (cpuName === "")
             cpuNameCheck.run()
         claudeUsage.run()
-        fetchLyrics()
         panel.place()
         panel.show()
         panel.raise()
@@ -233,13 +233,26 @@ Item {
         id: user
     }
 
-    NowPlaying {
-        id: player
-
-        // Each second while the position shows; rarely while nothing shows it
-        // Often on the media tab, where each sample can only pull the lyrics clock closer to the audio
-        positionInterval: panel.visible && dashboard.currentTab === 1 ? 250 : panel.visible ? 1000 : 30000
-        onThumbnailChanged: dashboard.coverTries = 0
+    readonly property var player: MediaStore.player
+    readonly property string serviceKey: "dashboard:" + bar.screenName
+    readonly property bool mediaVisible: panel.visible && currentTab === 1
+    function updateDemand() {
+        MediaStore.demand(serviceKey, false, panel.visible, mediaVisible)
+        MonitorStore.demand(serviceKey, false, panel.visible)
+    }
+    onMediaVisibleChanged: updateDemand()
+    Component.onCompleted: updateDemand()
+    Component.onDestruction: {
+        MediaStore.release(serviceKey)
+        MonitorStore.release(serviceKey)
+    }
+    Connections {
+        target: panel
+        function onVisibleChanged() { dashboard.updateDemand() }
+    }
+    Connections {
+        target: player
+        function onThumbnailChanged() { dashboard.coverTries = 0 }
     }
 
     // YASB can be asked for a cover before it has it, right after starting; the request fails and isn't made again,
@@ -263,29 +276,11 @@ Item {
         }
     }
 
-    // Lyrics from lrclib.net for what's playing, sent the track's title and artist: each line with its time in
-    // seconds, or -1 when the lyrics aren't synced
-    property var lyrics: []
-    property string lyricsKey: ""
-    // loading, ready or none
-    property string lyricsState: "none"
-    // Where the track is, on a clock of its own: it runs from the last anchor while playing and only takes Windows'
-    // position again when that differs by more than resyncThreshold seconds (a seek, a new track), because the
-    // position Windows reports often lags a little and would make the lyrics step back
-    property real playhead: 0
-    property real anchorPosition: 0
-    property real anchorTime: 0
-    property real resyncThreshold: 1.5
-
-    function estimate(): real {
-        return player.playing ? anchorPosition + (Date.now() - anchorTime) / 1000 : anchorPosition
-    }
-
-    function anchor(position: real) {
-        anchorPosition = position
-        anchorTime = Date.now()
-        playhead = position
-    }
+    // Both views use the same lyrics and playhead. Only the renderer is local.
+    readonly property var lyrics: LyricsStore.dashboardLines
+    readonly property string lyricsState: LyricsStore.state
+    readonly property real playhead: MediaStore.playhead
+    function anchor(position: real) { MediaStore.anchor(position) }
     // Seconds the lyrics wait behind the track; negative runs them ahead
     property real lyricsDelay: 0
     readonly property real lyricTime: playhead - lyricsDelay
@@ -297,38 +292,6 @@ Item {
             found = i
         }
         return found
-    }
-
-    // Synced lyrics: [mm:ss.xx] starts a line; enhanced ones also carry <mm:ss.xx> before words, kept as marks
-    // with the character they start at, so those lines fill word by word on time
-    function parseLrc(text: string): var {
-        const lines = []
-        const lineTag = /\[(\d+):(\d+(?:\.\d+)?)\]/g
-        const wordTag = /<(\d+):(\d+(?:\.\d+)?)>/g
-        for (const raw of text.split("\n")) {
-            const body = raw.replace(/\[[^\]]*\]/g, "")
-            const marks = []
-            let words = ""
-            let last = 0
-            let match
-            wordTag.lastIndex = 0
-            while ((match = wordTag.exec(body)) !== null) {
-                words += body.slice(last, match.index)
-                marks.push({ time: Number(match[1]) * 60 + Number(match[2]), offset: words.length })
-                last = match.index + match[0].length
-            }
-            words += body.slice(last)
-            // QML's JavaScript has no trimStart or trimEnd
-            const trimmed = words.replace(/^\s+/, "")
-            const shift = words.length - trimmed.length
-            words = trimmed.replace(/\s+$/, "")
-            for (const mark of marks)
-                mark.offset = Math.max(0, Math.min(words.length, mark.offset - shift))
-            lineTag.lastIndex = 0
-            while ((match = lineTag.exec(raw)) !== null)
-                lines.push({ time: Number(match[1]) * 60 + Number(match[2]), text: words, marks: marks })
-        }
-        return lines.sort((a, b) => a.time - b.time)
     }
 
     // How many characters of a line are sung at a time, fractional for the letter being sung. Word marks give it
@@ -371,72 +334,6 @@ Item {
         return `<span style="color:${lit}">${escapeHtml(text.slice(0, whole))}</span>`
             + (edge ? `<span style="color:${tint}">${escapeHtml(edge)}</span>` : "")
             + `<span style="color:${dim}">${escapeHtml(text.slice(whole + 1))}</span>`
-    }
-
-    function fetchLyrics() {
-        const key = player.available && player.title ? `${player.artist}|${player.title}` : ""
-        if (key === lyricsKey)
-            return
-        lyricsKey = key
-        lyrics = []
-        if (key === "") {
-            lyricsState = "none"
-            return
-        }
-        lyricsState = "loading"
-        const request = new XMLHttpRequest()
-        request.onreadystatechange = () => {
-            if (request.readyState !== XMLHttpRequest.DONE || key !== lyricsKey)
-                return
-            let results = []
-            try {
-                results = request.status === 200 ? JSON.parse(request.responseText) : []
-            } catch (error) {
-                results = []
-            }
-            // Synced lyrics first, then the one closest in length to the track
-            const length = player.duration
-            results.sort((a, b) => (!!b.syncedLyrics - !!a.syncedLyrics)
-                || (length > 0 ? Math.abs(a.duration - length) - Math.abs(b.duration - length) : 0))
-            const best = results.find(result => result.syncedLyrics || result.plainLyrics)
-            if (best?.syncedLyrics)
-                lyrics = parseLrc(best.syncedLyrics)
-            else if (best?.plainLyrics)
-                lyrics = best.plainLyrics.split("\n").map(line => ({ time: -1, text: line.trim(), marks: [] }))
-            lyricsState = lyrics.length > 0 ? "ready" : "none"
-        }
-        request.open("GET", `https://lrclib.net/api/search?track_name=${encodeURIComponent(player.title)}`
-            + `&artist_name=${encodeURIComponent(player.artist)}`)
-        request.send()
-    }
-
-    Connections {
-        target: player
-
-        function onTitleChanged() {
-            dashboard.anchor(player.position)
-            if (panel.visible)
-                dashboard.fetchLyrics()
-        }
-
-        function onPlayingChanged() {
-            dashboard.anchor(player.position)
-        }
-
-        // A reported position can only lag the audio, never lead it: take any that is ahead of the clock at once,
-        // and one behind only past resyncThreshold (a seek back)
-        function onPositionChanged() {
-            const ahead = player.position - dashboard.estimate()
-            if (!player.playing || ahead > 0.02 || ahead < -dashboard.resyncThreshold)
-                dashboard.anchor(player.position)
-        }
-    }
-
-    Timer {
-        interval: 33
-        repeat: true
-        running: panel.visible && dashboard.currentTab === 1 && player.playing
-        onTriggered: dashboard.playhead = dashboard.estimate()
     }
 
     // Claude's plan limits from Claude Code's sign-in, through the amnweb.claudeusage addon's script, claude-usage.ps1 (it asks
@@ -500,6 +397,7 @@ Item {
         command: ["nvidia-smi.exe", "--query-gpu=clocks.gr", "--format=csv,noheader,nounits"]
         interval: 2000
         active: panel.visible && dashboard.currentTab === 2 && !dashboard.sensors.gpu
+            && !!MonitorStore.gpu?.available && /nvidia/i.test(MonitorStore.gpu.data.name)
         onFinished: dashboard.gpuClock = parseInt(output) || 0
         onFailed: dashboard.gpuClock = 0
     }
@@ -519,18 +417,10 @@ Item {
         active: panel.visible && dashboard.currentTab === 2
     }
 
-    // Read only while the dashboard shows
-    Loader {
+    // The shared workers survive while other views need metrics; network remains on demand.
+    QtObject {
         id: monitors
-
-        active: panel.visible
-        sourceComponent: QtObject {
-            property CpuMonitor cpu: CpuMonitor {}
-            // Its default reads every 5 s, so the RAM meters stayed empty for the first 5 s after opening
-            property MemoryMonitor memory: MemoryMonitor { updateInterval: 2000 }
-            property GpuMonitor gpu: GpuMonitor {}
-            property NetworkTrafficMonitor network: NetworkTrafficMonitor {}
-        }
+        readonly property var item: panel.visible ? MonitorStore.item : null
     }
 
     // The network's last minute, a sample a second while the dashboard shows, oldest first
@@ -582,8 +472,8 @@ Item {
         running: monitors.item !== null
         onTriggered: {
             const readings = monitors.item
-            dashboard.downloadHistory = dashboard.sample(dashboard.downloadHistory, readings.network.data?.downloadRate ?? 0)
-            dashboard.uploadHistory = dashboard.sample(dashboard.uploadHistory, readings.network.data?.uploadRate ?? 0)
+            dashboard.downloadHistory = dashboard.sample(dashboard.downloadHistory, readings.network?.data?.downloadRate ?? 0)
+            dashboard.uploadHistory = dashboard.sample(dashboard.uploadHistory, readings.network?.data?.uploadRate ?? 0)
         }
     }
 

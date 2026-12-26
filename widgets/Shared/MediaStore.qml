@@ -1,0 +1,67 @@
+pragma Singleton
+pragma ComponentBehavior: Bound
+
+import QtQuick
+import Yasb
+
+QtObject {
+    id: store
+
+    property var consumers: ({})
+    readonly property bool desktopActive: Object.values(consumers).some(c => c.desktop && c.visible)
+    readonly property bool dashboardActive: Object.values(consumers).some(c => !c.desktop && c.visible)
+    readonly property bool mediaActive: Object.values(consumers).some(c => !c.desktop && c.visible && c.lyrics)
+    readonly property bool lyricsActive: mediaActive || Object.values(consumers).some(c => c.desktop && c.visible && c.lyrics)
+
+    function demand(key: string, desktop: bool, visible: bool, lyrics: bool) {
+        const next = Object.assign({}, consumers)
+        next[key] = { desktop, visible, lyrics }
+        consumers = next
+    }
+    function release(key: string) {
+        const next = Object.assign({}, consumers)
+        delete next[key]
+        consumers = next
+    }
+
+    readonly property NowPlaying player: NowPlaying {
+        positionInterval: store.lyricsActive ? 250 : store.dashboardActive ? 1000 : 30000
+    }
+    readonly property string trackKey: player.available && player.title
+        ? JSON.stringify([player.appId, player.title, player.artist, player.albumTitle]) : ""
+    property real playhead: 0
+    property real anchorPosition: 0
+    property real anchorTime: 0
+
+    function estimate(): real {
+        const value = player.playing ? anchorPosition + (Date.now() - anchorTime) / 1000 : anchorPosition
+        return Math.max(0, player.duration > 0 ? Math.min(player.duration, value) : value)
+    }
+    function anchor(position: real) {
+        anchorPosition = Math.max(0, position)
+        anchorTime = Date.now()
+        playhead = estimate()
+    }
+
+    onTrackKeyChanged: anchor(player.position)
+    onLyricsActiveChanged: if (lyricsActive) anchor(player.position)
+    onDashboardActiveChanged: if (dashboardActive) anchor(player.position)
+    Component.onCompleted: anchor(player.position)
+
+    readonly property Connections playerConnections: Connections {
+        target: store.player
+        function onPlayingChanged() { store.anchor(store.player.position) }
+        function onPositionChanged() {
+            const ahead = store.player.position - store.estimate()
+            if (!store.player.playing || ahead > 0.02 || ahead < -1.5)
+                store.anchor(store.player.position)
+        }
+    }
+    readonly property Timer clock: Timer {
+        interval: store.mediaActive ? 33 : store.lyricsActive ? 50 : 1000
+        repeat: true
+        running: (store.lyricsActive || store.dashboardActive) && store.player.playing
+        triggeredOnStart: true
+        onTriggered: store.playhead = store.estimate()
+    }
+}

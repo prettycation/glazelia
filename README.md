@@ -31,6 +31,7 @@ Glazelia is an independently maintained GlazeWM-first derivative of [yasbelestia
   notifications, each with its own panel.
 - 📊 **Dashboard** – hover the top edge for an overview, media with synced lyrics ([lrclib](https://lrclib.net)),
   performance graphs with your disks' space and health, and the weather.
+- **Desktop overlay** – a clock, system meters, an audio-reactive circle of fifths, and animated lyrics on the main screen.
 - 🎛️ **Right edge** – notification toasts, a volume/brightness OSD, a session menu and a utilities panel with a control
   centre like Windows' quick settings (tiles and the battery), updates (WinGet, Scoop and the theme, with a scrollable list),
   power mode and a Pomodoro timer.
@@ -82,6 +83,27 @@ yasbc reload
 ```
 
 For a Git checkout, use `git pull` instead of the panel's theme installer if you want to retain the checkout.
+
+### Desktop overlay
+
+Glazelia loads the desktop overlay from `FrameDesktop` in `frame-top` → `widgets` → `center`.
+To hide the overlay, remove that entry and run `yasbc reload`.
+
+The current five-degree audio analyser, Windows work-area lookup and optional LX Music cache reader use
+`python.exe` (Python 3.10 or newer) on PATH. These helpers use the standard library.
+Desktop and Dashboard share one media session, playback clock, hardware monitor service and lyrics store. The animated lyrics use the active Windows media session. They look for a local LRC in
+`%LOCALAPPDATA%/YASB/lyrics` (named `Artist - Track.lrc`), then the LX Music cache, then
+online providers. Local LRC files can use LDDC's enhanced or word-timed format.
+The lyrics appear as staggered phrases with short guide marks and a timed highlight.
+A line-only LRC can show estimated timing between line markers. To disable online lookups for both views, set `fetchOnline` to `false` in
+[`LyricsStore.qml`](widgets/Shared/LyricsStore.qml).
+Independently enable or disable the clock, meters, fifths and lyrics in
+[`FrameDesktop.qml`](widgets/FrameDesktop/FrameDesktop.qml). The overlay pauses while the hosting bar is hidden (including its fullscreen rule).
+If Python is absent or below 3.10, the WASAPI analyser and LX cache helper stay disabled until YASB reloads; the other components remain available.
+
+The official YASB 3 QML API currently exposes display bands rather than raw PCM or pitch-class/onset features. The original fifths analysis is retained until an upstream native interface can provide equivalent features without changing the visualization.
+
+If you installed the initial independent snapshot already labelled version 6, reinstall once with `yasbc addons install https://github.com/prettycation/glazelia` after the desktop integration lands. The release is still version 6.
 
 ### Package updates
 

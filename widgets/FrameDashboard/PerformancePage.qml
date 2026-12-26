@@ -364,7 +364,7 @@ RowLayout {
     Card {
         id: networkCard
 
-        readonly property var reading: monitors.item?.network.data
+        readonly property var reading: monitors.item?.network?.data
 
         Layout.fillWidth: true
         implicitHeight: networkRow.implicitHeight + 28

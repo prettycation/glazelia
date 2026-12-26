@@ -642,7 +642,7 @@ Item {
 
                             TapHandler {
                                 enabled: line.synced && player.canSeek
-                                onTapped: player.seek(line.modelData.time)
+                                onTapped: { player.seek(line.modelData.time); page.dashboard.anchor(line.modelData.time) }
                             }
                         }
                     }
