@@ -154,6 +154,8 @@ PopupWindow {
             reserved = reserveFor(targetDepth)
             place()
             show()
+            // Restore the stacking order without activating ordinary hover panels.
+            raise()
         } else if (target !== widget) {
             back.sourceComponent = target.popout
             frontIsA = !frontIsA
