@@ -7,13 +7,48 @@ $ProgressPreference = 'SilentlyContinue'
 [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 
 function Read-Json($Path) {
-    if (Test-Path -LiteralPath $Path -PathType Leaf) {
-        Get-Content -LiteralPath $Path -Raw | ConvertFrom-Json
+    if (!(Test-Path -LiteralPath $Path -PathType Leaf)) { return }
+    # Scoop manifests and configuration are UTF-8, including on Windows PowerShell 5.1.
+    $text = Get-Content -LiteralPath $Path -Raw -Encoding UTF8
+    try { $data = ConvertFrom-Json -InputObject $text -ErrorAction Stop }
+    catch {
+        # Windows PowerShell's JSON parser rejects comments and trailing commas that
+        # modern PowerShell accepts. Match complete quoted strings first, so URLs,
+        # embedded scripts, escaped quotes and comma/brace characters are untouched.
+        try {
+            $text = [regex]::Replace($text, '"(?:\\.|[^"\\])*"|//[^\r\n]*|/\*[\s\S]*?\*/', [System.Text.RegularExpressions.MatchEvaluator]{
+                param($match)
+                if ($match.Value.StartsWith('"')) { $match.Value } else { ' ' }
+            })
+            $text = [regex]::Replace($text, '"(?:\\.|[^"\\])*"|(?<=[\w"\]}])\s*,(?=\s*[\]}])', [System.Text.RegularExpressions.MatchEvaluator]{
+                param($match)
+                if ($match.Value.StartsWith('"')) { $match.Value } else { '' }
+            })
+            $data = ConvertFrom-Json -InputObject $text -ErrorAction Stop
+        } catch { throw "Cannot parse JSON: $Path" }
+    }
+    if ($data -isnot [System.Management.Automation.PSCustomObject]) { throw "Expected JSON object: $Path" }
+    $data
+}
+function Read-ScoopJson($Path, $Diagnostics, [switch]$Ownership) {
+    try { Read-Json $Path }
+    catch {
+        $Diagnostics.errors.Add("Cannot read Scoop JSON: $Path")
+        if ($Ownership) { $Diagnostics.ownershipIncomplete = $true }
     }
 }
-function Scoop-Roots {
+function Read-ScoopMetadata($Directory, $Preferred, $Legacy, $Diagnostics) {
+    $path = Join-Path $Directory $Preferred
+    if (!(Test-Path -LiteralPath $path -PathType Leaf)) { $path = Join-Path $Directory $Legacy }
+    # Do not trust potentially stale legacy metadata when a modern file exists but is invalid.
+    Read-ScoopJson $path $Diagnostics -Ownership
+}
+function New-ScoopDiagnostics {
+    @{ errors = [System.Collections.Generic.List[string]]::new(); ownershipIncomplete = $false }
+}
+function Scoop-Roots($Diagnostics) {
     $configHome = if ($env:XDG_CONFIG_HOME) { $env:XDG_CONFIG_HOME } else { Join-Path $HOME '.config' }
-    $config = Read-Json (Join-Path $configHome 'scoop/config.json')
+    $config = Read-ScoopJson (Join-Path $configHome 'scoop/config.json') $Diagnostics -Ownership
     $shim = Get-Command scoop -ErrorAction SilentlyContinue | Select-Object -First 1
     $fromShim = if ($shim -and $shim.Source -and (Split-Path (Split-Path $shim.Source) -Leaf) -eq 'shims') {
         Split-Path (Split-Path $shim.Source)
@@ -24,8 +59,8 @@ function Scoop-Roots {
         Where-Object { $_ } | Select-Object -First 1
     @(@{root=$userRoot; global=$false}, @{root=$globalRoot; global=$true})
 }
-function Get-ScoopApps {
-    $roots = @(Scoop-Roots)
+function Get-ScoopApps($Diagnostics = (New-ScoopDiagnostics)) {
+    $roots = @(Scoop-Roots $Diagnostics)
     $bucketIndexes = @{}
     # An ARP entry whose executable/installer lives under Scoop belongs to that app even if its display name differs.
     $uninstall = @(Get-ItemProperty -Path @(
@@ -45,12 +80,16 @@ function Get-ScoopApps {
                     $current = [string]$prefix
                 }
             }
-            # Current Scoop releases use the scoop- prefixed names; older installations do not.
-            $installed = Read-Json (Join-Path $current 'scoop-install.json')
-            if (!$installed) { $installed = Read-Json (Join-Path $current 'install.json') }
-            $manifest = Read-Json (Join-Path $current 'scoop-manifest.json')
-            if (!$manifest) { $manifest = Read-Json (Join-Path $current 'manifest.json') }
-            if (!$installed -or !$manifest -or $app.Name -eq 'scoop') { continue }
+            if ($app.Name -eq 'scoop' -or !(Test-Path -LiteralPath $current -PathType Container)) { continue }
+            # Retain app identity even if its metadata cannot be read. Never update
+            # an app whose installed manifest or latest bucket manifest is unresolved.
+            $installed = Read-ScoopMetadata $current 'scoop-install.json' 'install.json' $Diagnostics
+            $manifest = Read-ScoopMetadata $current 'scoop-manifest.json' 'manifest.json' $Diagnostics
+            $metadataKnown = [bool]($installed -and $manifest -and $manifest.version)
+            if (!$metadataKnown) {
+                $Diagnostics.ownershipIncomplete = $true
+                $Diagnostics.errors.Add("Incomplete Scoop metadata: $current")
+            }
             $bucket = [string]$installed.bucket
             $latest = $null
             if ($bucket -match '^[\w.-]+$') {
@@ -67,7 +106,7 @@ function Get-ScoopApps {
                         $bucketIndexes[$bucket] = $index
                     }
                     $candidates = @($bucketIndexes[$bucket][$app.Name] | Where-Object { $_ })
-                    if ($candidates.Count -eq 1) { $latest = Read-Json $candidates[0] }
+                    if ($candidates.Count -eq 1) { $latest = Read-ScoopJson $candidates[0] $Diagnostics }
                 }
             }
             $aliases = @($app.Name, $manifest.name, $app.Name.Split('.')[-1])
@@ -91,7 +130,7 @@ function Get-ScoopApps {
             [pscustomobject]@{
                 id = $app.Name; bucket = $bucket; global = $scope.global
                 admin = [bool]($scope.global -or $bucket -eq 'noportable' -or $manifest.admin -eq $true -or $latest.admin -eq $true)
-                known = [bool]$latest; held = [bool]($installed.hold -eq $true); aliases = @($aliases | Where-Object { $_ -is [string] -and $_ } | Select-Object -Unique)
+                known = [bool]($metadataKnown -and $latest -and $latest.version); held = [bool]($installed.hold -eq $true); aliases = @($aliases | Where-Object { $_ -is [string] -and $_ } | Select-Object -Unique)
             }
         }
     }
@@ -154,11 +193,12 @@ public static class YasbelestiaTracking {
     }
 }
 function Get-Inventory {
-    $scoop = @(Get-ScoopApps)
+    $diagnostics = New-ScoopDiagnostics
+    $scoop = @(Get-ScoopApps $diagnostics)
     $tracked = @()
     $trackingError = ''
     try { $tracked = @(Get-WingetTracked) } catch { $trackingError = $_.Exception.Message }
-    @{ scoop = $scoop; tracked = $tracked; trackingError = $trackingError }
+    @{ scoop = $scoop; tracked = $tracked; trackingError = $trackingError; scoopErrors = @($diagnostics.errors.ToArray()); scoopOwnershipIncomplete = $diagnostics.ownershipIncomplete }
 }
 
 function Normalize-Name([string]$Name) {
@@ -166,7 +206,7 @@ function Normalize-Name([string]$Name) {
 }
 
 function Test-WingetOwner($Inventory, [string]$Id, [string]$Version, [string]$Name) {
-    if ($Inventory.trackingError) { return $false }
+    if ($Inventory.trackingError -or $Inventory.scoopOwnershipIncomplete) { return $false }
     if (!($Inventory.tracked | Where-Object { $_.id -eq $Id -and $_.version -eq $Version })) { return $false }
     $names = @($Id, $Id.Split('.')[-1], $Name) | ForEach-Object { Normalize-Name $_ }
     foreach ($app in $Inventory.scoop) {
