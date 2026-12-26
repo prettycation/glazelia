@@ -1,5 +1,13 @@
 [
   {
+    "version": 6,
+    "date": "2026-12-26",
+    "changes": [
+      "Adds the PlanetDesktop overlay with its clock, system meters, audio-reactive circle of fifths and animated lyrics.",
+      "Dashboard and Desktop share media state, lyric lookup and hardware monitors. Each desktop component is independently configurable."
+    ]
+  },
+  {
     "version": 5,
     "date": "2026-12-26",
     "changes": [
