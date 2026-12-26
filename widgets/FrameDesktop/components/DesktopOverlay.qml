@@ -197,7 +197,7 @@ Window {
             playing: player.playing
             fontFamily: desktop.fonts.includes("Noto Serif JP") ? "Noto Serif JP"
                 : desktop.fonts.includes("Yu Mincho") ? "Yu Mincho" : desktop.faceFont
-            highlightColor: "#ffc23d"
+            highlightColor: "#fab387"
             fetchOnline: desktop.onlineLyrics
         }
     }

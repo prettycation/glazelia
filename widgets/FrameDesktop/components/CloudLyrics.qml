@@ -1,7 +1,7 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
-import QtQuick.Effects
+import QtQuick.Shapes
 import "CloudLyricsLayout.js" as Layout
 
 Item {
@@ -34,9 +34,9 @@ Item {
         readonly property real tail: scene.ramp((scene.position - end) / .38)
         readonly property int pixelSize: Math.round(Math.min(76, 255 / rowCount)
             * (rowIndex % 3 === 0 ? .96 : rowIndex % 3 === 1 ? 1.15 : .87))
-        readonly property real stagger: direction * (32 + (rowIndex * 23 % 48))
-        readonly property real fit: Math.min(1, (width - Math.abs(stagger) * 2 - 68)
-            / Math.max(1, words.implicitWidth))
+        readonly property real rightOffset: direction > 0 || rowCount === 1 ? 16 : 62 + (rowIndex * 13 % 32)
+        readonly property real fit: Math.max(0, Math.min(1, (width - rightOffset - 22)
+            / Math.max(1, words.implicitWidth)))
 
         height: Math.max(pixelSize * 1.25, 25)
         opacity: entrance
@@ -46,8 +46,8 @@ Item {
             id: content
             width: words.implicitWidth * phrase.fit
             height: words.height * phrase.fit
-            x: (parent.width - width) / 2 + phrase.stagger
-                + phrase.direction * (1 - phrase.entrance) * 34
+            x: parent.width - width - phrase.rightOffset - (1 - phrase.entrance) * 28
+            transformOrigin: Item.Right
             anchors.verticalCenter: parent.verticalCenter
             scale: .86 + .14 * phrase.entrance
             rotation: -phrase.direction * phrase.tail * 1.4
@@ -59,8 +59,10 @@ Item {
                 x: -16
                 y: content.height - 12
                 property color ink: Qt.rgba(
-                    .82 + .16 * (1 - phrase.tail), .84 - .13 * (1 - phrase.tail),
-                    .91 - .67 * (1 - phrase.tail), .28 + .56 * (1 - phrase.tail))
+                    scene.highlightColor.r + (.82 - scene.highlightColor.r) * phrase.tail,
+                    scene.highlightColor.g + (.84 - scene.highlightColor.g) * phrase.tail,
+                    scene.highlightColor.b + (.91 - scene.highlightColor.b) * phrase.tail,
+                    .84 - .56 * phrase.tail)
                 Rectangle {
                     width: rail.width * phrase.railReveal
                     height: 1
@@ -93,26 +95,55 @@ Item {
                         readonly property real release: scene.ramp((scene.position - modelData.end) / .36)
                         readonly property real enter: scene.ramp((age + .15) / .18)
                         readonly property real weight: enter * (1 - release)
-                        readonly property real sweep: Layout.sweep(modelData, scene.position, edges)
-                        readonly property var edges: {
-                            let text = ""
-                            const boundaries = [0]
-                            for (const letter of modelData.letters) {
-                                text += letter
-                                boundaries.push(metrics.advanceWidth(text))
-                            }
-                            return boundaries
-                        }
-
                         width: metrics.advanceWidth(modelData.text) + (modelData.joined ? 0 : 4)
                         height: ink.height
                         opacity: enter * (1 - .14 * release)
                         visible: opacity > 0
+                        transformOrigin: index === phrase.tokens.length - 1 ? Item.Right : Item.Center
                         scale: .72 + .28 * enter + .31 * weight
                         rotation: (index % 2 ? 1 : -1) * (10 * (1 - enter) + 3 * release)
                         transform: Translate { y: (1 - word.enter) * 16 - word.weight * 3 }
 
                         FontMetrics { id: metrics; font: ink.font }
+                        // Draw a gradient instead of allocating a texture and blur pass per word.
+                        Loader {
+                            id: halo
+                            anchors.centerIn: parent
+                            width: word.width + 26
+                            height: word.height + 24
+                            active: word.visible && word.age >= 0 && word.release < .98
+                            opacity: word.colorMix
+                            sourceComponent: Shape {
+                                ShapePath {
+                                    strokeWidth: 0
+                                    strokeColor: "transparent"
+                                    fillGradient: RadialGradient {
+                                        centerX: 50
+                                        centerY: 50
+                                        centerRadius: 50
+                                        focalX: 50
+                                        focalY: 50
+                                        GradientStop {
+                                            position: 0
+                                            color: Qt.rgba(scene.highlightColor.r, scene.highlightColor.g,
+                                                           scene.highlightColor.b, .28)
+                                        }
+                                        GradientStop {
+                                            position: .55
+                                            color: Qt.rgba(scene.highlightColor.r, scene.highlightColor.g,
+                                                           scene.highlightColor.b, .08)
+                                        }
+                                        GradientStop {
+                                            position: 1
+                                            color: Qt.rgba(scene.highlightColor.r, scene.highlightColor.g,
+                                                           scene.highlightColor.b, 0)
+                                        }
+                                    }
+                                    PathRectangle { x: 0; y: 0; width: 100; height: 100 }
+                                }
+                                transform: Scale { xScale: halo.width / 100; yScale: halo.height / 100 }
+                            }
+                        }
                         Text {
                             id: ink
                             textFormat: Text.PlainText
@@ -125,34 +156,6 @@ Item {
                                            .945 + (scene.highlightColor.b - .945) * word.colorMix, 1)
                             style: Text.Outline
                             styleColor: "#650c111c"
-                        }
-                        Item {
-                            id: accent
-                            width: Math.min(word.width, word.sweep + 1)
-                            height: word.height
-                            visible: word.sweep > 0 && word.release < 1
-                            opacity: 1 - word.release
-                            clip: true
-                            Text {
-                                textFormat: Text.PlainText
-                                text: ink.text
-                                font: ink.font
-                                color: scene.highlightColor
-                            }
-                        }
-                        Loader {
-                            anchors.fill: accent
-                            active: accent.visible
-                            sourceComponent: MultiEffect {
-                                source: accent
-                                shadowEnabled: true
-                                shadowColor: Qt.rgba(scene.highlightColor.r, scene.highlightColor.g,
-                                                     scene.highlightColor.b, .78 * accent.opacity)
-                                shadowBlur: .75
-                                shadowHorizontalOffset: 0
-                                shadowVerticalOffset: 0
-                                blurMax: 28
-                            }
                         }
                     }
                 }

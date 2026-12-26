@@ -86,7 +86,7 @@ function layout(lines, duration) {
                 const joined = previous && !/\s$/.test(previous.text)
                     && (/[A-Za-z0-9]['’\-]?$/.test(previous.text) && /^[A-Za-z0-9'’\-]/.test(text)
                         || /^[,.!?;:、。，！？；：]/.test(text))
-                tokens.push({ text, start, end, joined, letters: graphemes(text.replace(/\s+$/, "")), count: counts[i] })
+                tokens.push({ text, start, end, joined, count: counts[i] })
             }
         }
         if (!tokens.length)
@@ -129,14 +129,4 @@ function currentIndex(scene, time) {
             high = mid
     }
     return low - 1
-}
-
-function sweep(token, time, advances) {
-    if (time < token.start)
-        return 0
-    if (time >= token.end)
-        return advances[advances.length - 1]
-    const portion = (time - token.start) / (token.end - token.start) * (advances.length - 1)
-    const index = Math.floor(portion)
-    return advances[index] + (advances[index + 1] - advances[index]) * (portion - index)
 }

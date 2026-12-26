@@ -26,11 +26,6 @@ Item {
     property var cache: new Map()
     property var pendingHandler: null
     readonly property string query: encodeURIComponent(title + " " + artist)
-    property real displayPosition: position
-    Behavior on displayPosition {
-        enabled: view.playing && Math.abs(view.position - view.displayPosition) < 0.45
-        NumberAnimation { duration: 45 }
-    }
     clip: true
 
     onTrackChanged: refresh()
@@ -348,7 +343,7 @@ Item {
     CloudLyrics {
         anchors.fill: parent
         lines: view.lines
-        position: view.displayPosition
+        position: view.position
         duration: view.duration
         highlightColor: view.highlightColor
         fontFamily: view.fontFamily
