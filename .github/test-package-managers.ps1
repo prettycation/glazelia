@@ -25,7 +25,17 @@ $env:SCOOP = Join-Path $env:RUNNER_TEMP 'real-scoop'
 $env:SCOOP_GLOBAL = Join-Path $env:RUNNER_TEMP 'real-scoop-global'
 $env:XDG_CONFIG_HOME = Join-Path $env:RUNNER_TEMP 'real-scoop-config'
 $installer = Join-Path $env:RUNNER_TEMP 'install-scoop.ps1'
-Invoke-WebRequest https://get.scoop.sh -OutFile $installer
+# Fetch the official installer at an immutable revision, avoiding the get.scoop.sh CDN.
+$installerRef = 'e983215f03f87e63e341337fe106fb5fc9c35bd1'
+$installerSha256 = '4d2e09ddc6deba5268dc8125f5234c16327cc3f39b104172e91fe3838ac9c639'
+$headers = @{ Accept = 'application/vnd.github+json' }
+if ($env:GH_TOKEN) { $headers.Authorization = "Bearer $env:GH_TOKEN" }
+$source = Invoke-RestMethod -Uri "https://api.github.com/repos/ScoopInstaller/Install/contents/install.ps1?ref=$installerRef" -Headers $headers -MaximumRetryCount 3 -RetryIntervalSec 5
+if ($source.encoding -ne 'base64') { throw 'Unexpected Scoop installer response encoding' }
+[IO.File]::WriteAllBytes($installer, [Convert]::FromBase64String($source.content))
+if ((Get-FileHash $installer -Algorithm SHA256).Hash -ne $installerSha256) {
+    throw 'Scoop installer SHA256 mismatch'
+}
 & $installer -RunAsAdmin -ScoopDir $env:SCOOP -ScoopGlobalDir $env:SCOOP_GLOBAL
 $env:PATH = "$(Join-Path $env:SCOOP 'shims');$env:PATH"
 & scoop install 7zip

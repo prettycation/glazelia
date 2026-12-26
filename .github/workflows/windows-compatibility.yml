@@ -48,4 +48,6 @@ jobs:
         run: .github/test-updates.ps1
       - name: Validate real WinGet and Scoop installations
         shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: .github/test-package-managers.ps1
