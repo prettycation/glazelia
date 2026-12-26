@@ -360,11 +360,18 @@ window_rules:
     Copy-Item "$env:YASB_CONFIG_HOME\updates-scroll.json" "$evidence\updates-scroll.json"
     if ($yasbProcess.HasExited) { throw 'YASB process exited' }
     $log = Get-Content "$env:YASB_CONFIG_HOME\yasb.log" -Raw
+    # Hyper-V runner does not implement the NetworkUsage history COM API.
+    # YASB catches it and keeps live counters. Ignore only this exact handled stack.
+    $unsupportedHistory = '(?m)^.*\[ERROR\].*Could not read Windows usage history\.\r?\nTraceback \(most recent call last\):\r?\n[^\r\n]*core[\\/]utils[\\/]worker\.py[^\r\n]*\r?\n[^\r\n]*network_traffic[\\/]monitor\.py[^\r\n]*\r?\n[^\r\n]*network_traffic[\\/]usage\.py[^\r\n]*\r?\n[^\r\n]*network_traffic[\\/]usage\.py[^\r\n]*\r?\nOSError: \[WinError -2147467263\] Not implemented\r?$'
+    if ($log -match $unsupportedHistory) {
+        Write-Host 'NOTE: Runner does not implement Windows network usage history; live monitor remains active.'
+        $log = [regex]::Replace($log, $unsupportedHistory, '')
+    }
     if ($log -match 'Some widgets have errors|could not load.*using the built-in bar|uses the default theme, its theme could not load|Error loading config|Traceback \(most recent call last\)') {
         throw 'YASB logged a theme/widget load failure'
     }
-    $workspaceErrors = Select-String -Path "$env:YASB_CONFIG_HOME\yasb.log" -Pattern '(?:FrameGlazeWM(?:Control)?|FrameUtilities|FrameDashboard|FrameDesktop|DesktopOverlay|MediaStore|MonitorStore|LyricsStore|RuntimeStore)\.qml.*(Error:|is not a type|Cannot assign|is not defined|Type .* unavailable)'
-    if ($workspaceErrors) { $workspaceErrors | Out-Host; throw 'FrameGlazeWM emitted QML errors' }
+    $workspaceErrors = Select-String -Path "$env:YASB_CONFIG_HOME\yasb.log" -Pattern '(?:FrameGlazeWM(?:Control)?|FrameUtilities|FrameDashboard|OverviewPage|PerformancePage|MediaPage|FrameDesktop|DesktopOverlay|MediaStore|MonitorStore|LyricsStore|RuntimeStore)\.qml.*(Error:|is not a type|Cannot assign|is not defined|Type .* unavailable)'
+    if ($workspaceErrors) { $workspaceErrors | Out-Host; throw 'Theme widget emitted QML errors' }
     Write-Host 'PASS: real YASB 3.0 and GlazeWM integration'
 } finally {
     Get-ChildItem $env:YASB_CONFIG_HOME -Filter 'yasb.log*' -ErrorAction SilentlyContinue | Copy-Item -Destination $evidence -Force

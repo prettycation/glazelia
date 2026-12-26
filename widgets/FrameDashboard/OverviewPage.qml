@@ -855,8 +855,8 @@ ColumnLayout {
 
                     Repeater {
                         model: [
-                            { glyph: "arrow_downward", rate: monitors.item?.network.data?.downloadRate ?? 0 },
-                            { glyph: "arrow_upward", rate: monitors.item?.network.data?.uploadRate ?? 0 }
+                            { glyph: "arrow_downward", rate: monitors.item?.network?.data?.downloadRate ?? 0 },
+                            { glyph: "arrow_upward", rate: monitors.item?.network?.data?.uploadRate ?? 0 }
                         ]
 
                         delegate: RowLayout {

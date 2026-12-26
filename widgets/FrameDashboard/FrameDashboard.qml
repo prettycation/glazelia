@@ -397,6 +397,7 @@ Item {
         command: ["nvidia-smi.exe", "--query-gpu=clocks.gr", "--format=csv,noheader,nounits"]
         interval: 2000
         active: panel.visible && dashboard.currentTab === 2 && !dashboard.sensors.gpu
+            && !!MonitorStore.gpu?.available && /nvidia/i.test(MonitorStore.gpu.data.name)
         onFinished: dashboard.gpuClock = parseInt(output) || 0
         onFailed: dashboard.gpuClock = 0
     }
@@ -471,8 +472,8 @@ Item {
         running: monitors.item !== null
         onTriggered: {
             const readings = monitors.item
-            dashboard.downloadHistory = dashboard.sample(dashboard.downloadHistory, readings.network.data?.downloadRate ?? 0)
-            dashboard.uploadHistory = dashboard.sample(dashboard.uploadHistory, readings.network.data?.uploadRate ?? 0)
+            dashboard.downloadHistory = dashboard.sample(dashboard.downloadHistory, readings.network?.data?.downloadRate ?? 0)
+            dashboard.uploadHistory = dashboard.sample(dashboard.uploadHistory, readings.network?.data?.uploadRate ?? 0)
         }
     }
 
