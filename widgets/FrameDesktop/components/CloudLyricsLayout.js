@@ -91,21 +91,26 @@ function layout(lines, duration) {
         }
         if (!tokens.length)
             continue
-        const rows = []
-        let chunk = []
-        let size = 0
-        const target = tokens.reduce((sum, unit) => sum + unit.count, 0) > 36 ? 18 : 12
+        const groups = []
         for (const token of tokens) {
-            if (chunk.length && !token.joined && (size + token.count > target + 3
-                    || size >= target - 4 && /[,;，、；：。！？]\s*$/.test(chunk[chunk.length - 1].text))) {
-                rows.push(chunk)
-                chunk = []
-                size = 0
-            }
-            chunk.push(token)
-            size += token.count
+            if (token.joined && groups.length)
+                groups[groups.length - 1].push(token)
+            else
+                groups.push([token])
         }
-        rows.push(chunk)
+        const rows = []
+        const count = tokens.reduce((sum, token) => sum + token.count, 0)
+        const rowCount = Math.min(groups.length, count <= 4 ? 1 : count <= 10 ? 3 : 4)
+        let cursor = 0
+        for (let row = 0; row < rowCount; row++) {
+            const remainingRows = rowCount - row
+            const remainingGroups = groups.length - cursor
+            const length = remainingRows === 1 ? remainingGroups
+                : Math.min(remainingGroups - remainingRows + 1,
+                           Math.max(1, Math.round(remainingGroups / remainingRows * (row % 2 ? .82 : 1.22))))
+            rows.push(groups.slice(cursor, cursor + length).reduce((all, group) => all.concat(group), []))
+            cursor += length
+        }
         const start = Math.min(line.at, tokens[0].start)
         const end = Math.max(...tokens.map(token => token.end))
         result.push({ start, end: duration > start ? Math.min(duration, end) : end, rows, timed: !!timed?.length })

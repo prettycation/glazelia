@@ -1,6 +1,7 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
+import QtQuick.Effects
 import "CloudLyricsLayout.js" as Layout
 
 Item {
@@ -25,41 +26,55 @@ Item {
         required property var tokens
         required property int rowIndex
         required property int rowCount
-        readonly property bool guidesOnLeft: rowIndex % 2 === 0
-        readonly property real indent: 28 + (rowIndex % 3) * 26
-        readonly property real entrance: scene.ramp((scene.position - tokens[0].start + .15) / .18)
-        readonly property bool sung: scene.position >= tokens[tokens.length - 1].end
-        readonly property int pixelSize: Math.round(Math.min(48, 255 / rowCount))
-        readonly property real fit: Math.max(0, Math.min(1, (width - indent - 36) / Math.max(1, words.implicitWidth)))
+        readonly property int direction: rowIndex % 2 === 0 ? -1 : 1
+        readonly property real start: tokens[0].start
+        readonly property real end: tokens[tokens.length - 1].end
+        readonly property real entrance: scene.ramp((scene.position - start + .15) / .19)
+        readonly property real railReveal: scene.ramp((scene.position - start + .15) / .34)
+        readonly property real tail: scene.ramp((scene.position - end) / .38)
+        readonly property int pixelSize: Math.round(Math.min(76, 255 / rowCount)
+            * (rowIndex % 3 === 0 ? .96 : rowIndex % 3 === 1 ? 1.15 : .87))
+        readonly property real stagger: direction * (32 + (rowIndex * 23 % 48))
+        readonly property real fit: Math.min(1, (width - Math.abs(stagger) * 2 - 68)
+            / Math.max(1, words.implicitWidth))
 
-        height: Math.max(pixelSize * 1.42, 24)
-        opacity: entrance * (sung ? .76 : 1)
+        height: Math.max(pixelSize * 1.25, 25)
+        opacity: entrance
         visible: opacity > 0
-        transform: Translate { x: (phrase.guidesOnLeft ? -1 : 1) * (1 - phrase.entrance) * 20 }
 
         Item {
             id: content
             width: words.implicitWidth * phrase.fit
             height: words.height * phrase.fit
-            anchors.right: parent.right
-            anchors.rightMargin: phrase.indent
+            x: (parent.width - width) / 2 + phrase.stagger
+                + phrase.direction * (1 - phrase.entrance) * 34
             anchors.verticalCenter: parent.verticalCenter
+            scale: .86 + .14 * phrase.entrance
+            rotation: -phrase.direction * phrase.tail * 1.4
 
-            Rectangle {
-                width: 1
-                height: content.height * .82 * phrase.entrance
-                anchors.bottom: content.bottom
-                x: phrase.guidesOnLeft ? -11 : content.width + 10
-                color: scene.highlightColor
-                opacity: .55
-            }
-            Rectangle {
-                width: 9 * phrase.entrance
-                height: 1
-                anchors.bottom: content.bottom
-                x: phrase.guidesOnLeft ? -11 : content.width + 2
-                color: scene.highlightColor
-                opacity: .55
+            Item {
+                id: rail
+                width: content.width + 32
+                height: 22
+                x: -16
+                y: content.height - 12
+                property color ink: Qt.rgba(
+                    .82 + .16 * (1 - phrase.tail), .84 - .13 * (1 - phrase.tail),
+                    .91 - .67 * (1 - phrase.tail), .28 + .56 * (1 - phrase.tail))
+                Rectangle {
+                    width: rail.width * phrase.railReveal
+                    height: 1
+                    y: (rail.height - height) / 2
+                    x: phrase.direction < 0 ? 0 : rail.width - width
+                    color: rail.ink
+                }
+                Rectangle {
+                    width: 1
+                    height: rail.height * phrase.railReveal
+                    x: phrase.direction < 0 ? 7 : rail.width - 8
+                    anchors.verticalCenter: parent.verticalCenter
+                    color: rail.ink
+                }
             }
 
             Row {
@@ -71,9 +86,13 @@ Item {
 
                     Item {
                         id: word
+                        required property int index
                         required property var modelData
-                        width: metrics.advanceWidth(modelData.text)
-                        height: base.height
+                        readonly property real age: scene.position - modelData.start
+                        readonly property real colorMix: scene.ramp(age / .13) * (1 - release)
+                        readonly property real release: scene.ramp((scene.position - modelData.end) / .36)
+                        readonly property real enter: scene.ramp((age + .15) / .18)
+                        readonly property real weight: enter * (1 - release)
                         readonly property real sweep: Layout.sweep(modelData, scene.position, edges)
                         readonly property var edges: {
                             let text = ""
@@ -85,30 +104,54 @@ Item {
                             return boundaries
                         }
 
-                        FontMetrics { id: metrics; font: base.font }
+                        width: metrics.advanceWidth(modelData.text) + (modelData.joined ? 0 : 4)
+                        height: ink.height
+                        opacity: enter * (1 - .14 * release)
+                        visible: opacity > 0
+                        scale: .72 + .28 * enter + .31 * weight
+                        rotation: (index % 2 ? 1 : -1) * (10 * (1 - enter) + 3 * release)
+                        transform: Translate { y: (1 - word.enter) * 16 - word.weight * 3 }
+
+                        FontMetrics { id: metrics; font: ink.font }
                         Text {
-                            id: base
+                            id: ink
                             textFormat: Text.PlainText
                             text: word.modelData.text
                             font.family: scene.fontFamily
                             font.pixelSize: phrase.pixelSize
-                            font.weight: Font.DemiBold
-                            color: "#ccd1dc"
+                            font.weight: Font.Bold
+                            color: Qt.rgba(.914 + (scene.highlightColor.r - .914) * word.colorMix,
+                                           .918 + (scene.highlightColor.g - .918) * word.colorMix,
+                                           .945 + (scene.highlightColor.b - .945) * word.colorMix, 1)
                             style: Text.Outline
-                            styleColor: "#800d1018"
+                            styleColor: "#650c111c"
                         }
                         Item {
-                            width: Math.min(word.width, word.sweep)
+                            id: accent
+                            width: Math.min(word.width, word.sweep + 1)
                             height: word.height
-                            visible: width > 0
+                            visible: word.sweep > 0 && word.release < 1
+                            opacity: 1 - word.release
                             clip: true
                             Text {
                                 textFormat: Text.PlainText
-                                text: base.text
-                                font: base.font
+                                text: ink.text
+                                font: ink.font
                                 color: scene.highlightColor
-                                style: base.style
-                                styleColor: base.styleColor
+                            }
+                        }
+                        Loader {
+                            anchors.fill: accent
+                            active: accent.visible
+                            sourceComponent: MultiEffect {
+                                source: accent
+                                shadowEnabled: true
+                                shadowColor: Qt.rgba(scene.highlightColor.r, scene.highlightColor.g,
+                                                     scene.highlightColor.b, .78 * accent.opacity)
+                                shadowBlur: .75
+                                shadowHorizontalOffset: 0
+                                shadowVerticalOffset: 0
+                                blurMax: 28
                             }
                         }
                     }
@@ -135,15 +178,15 @@ Item {
 
             anchors.fill: parent
             opacity: 1 - fade
+            scale: 1 + fade * .06
             visible: line !== null && opacity > 0
             z: -index
 
             Column {
                 width: parent.width
                 anchors.right: parent.right
-                anchors.bottom: parent.bottom
-                anchors.bottomMargin: 36 + sheet.fade * 16
-                spacing: 3
+                y: Math.max(10, Math.min(parent.height - height - 24, (parent.height - height) * .66)) - sheet.fade * 12
+                spacing: 9
                 Repeater {
                     model: sheet.visible ? sheet.line.rows : []
                     Phrase {
