@@ -21,6 +21,7 @@ Item {
     property var lines: []
     property string plainLyrics: ""
     property bool loading: false
+    property bool retryLocalCache: false
     property var request: null
     property var cache: new Map()
     property var pendingHandler: null
@@ -134,13 +135,15 @@ Item {
         lines = []
         plainLyrics = ""
         loading = false
+        retryLocalCache = true
         if (!track)
             return
         const path = lyricsDirectory + "\\" + track.replace(/[<>:"/\\|?*]/g, "_") + ".lrc"
         if (FileStore.exists(path)) {
             lines = parseLrc(FileStore.read(path))
-            if (lines.length)
+            if (lines.some(line => line.words.length > 0))
                 return
+            lines = []
         }
         if (cache.has(track)) {
             lines = cache.get(track)
@@ -295,12 +298,17 @@ Item {
 
     function resolveCache(text: string) {
         const found = parseLrc(text)
-        if (found.some(line => line.words.length > 0))
+        if (found.some(line => line.words.length > 0)) {
             finish(found)
-        else if (fetchOnline)
+        } else if (retryLocalCache) {
+            // Session metadata can arrive before LX has written the new track's lyric to its cache.
+            retryLocalCache = false
+            lookup.restart()
+        } else if (fetchOnline) {
             searchLrclib()
-        else
+        } else {
             finish([])
+        }
     }
 
     Process {
