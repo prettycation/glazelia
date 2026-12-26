@@ -47,6 +47,7 @@ bars:
         - FrameWallpaperSync
         - FrameWallpapers
         - FrameWelcome
+        - FrameDesktop
       # Hovering its right end grows notes and tasks down out of it
       right:
         - FrameNotes
