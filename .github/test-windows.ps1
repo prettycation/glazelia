@@ -221,6 +221,74 @@ window_rules:
     }
 '@
     $utilitiesQml.Insert($utilitiesQml.LastIndexOf('}'), "`n$utilitiesProbe`n") | Set-Content $utilitiesPath -Encoding utf8
+    # Verify real QML singletons with the actual desktop overlay and dashboard.
+    if (Test-Path "$env:YASB_CONFIG_HOME\widgets\Shared\MediaStore.qml") {
+        $desktopPath = Join-Path $env:YASB_CONFIG_HOME 'widgets\FrameDesktop\FrameDesktop.qml'
+        $desktopQml = (Get-Content $desktopPath -Raw).Replace('import Yasb.Bar', "import Yasb.Bar`nimport Yasb`nimport `"../Shared`"")
+        $desktopProbe = @'
+    Timer {
+        interval: 500
+        running: true
+        repeat: true
+        onTriggered: {
+            const overlay = overlayLoader.item
+            if (!overlay)
+                return
+            const lines = LyricsStore.parseLrc("[offset:100]\n[00:01.00]<00:01.00>one<00:01.40>two\n[00:03.00]three")
+            FileStore.write("desktop-smoke.json", JSON.stringify({
+                visible: overlay.visible, sharedPlayer: overlay.player === MediaStore.player,
+                sharedCpu: overlay.processor !== null && overlay.processor === MonitorStore.cpu,
+                sharedGpu: overlay.graphics !== null && overlay.graphics === MonitorStore.gpu,
+                sharedMemory: overlay.memory !== null && overlay.memory === MonitorStore.memory,
+                desktopDemand: MonitorStore.desktopActive,
+                cpuInterval: MonitorStore.cpu?.updateInterval ?? 0,
+                gpuInterval: MonitorStore.gpu?.updateInterval ?? 0,
+                parser: lines.length === 2 && Math.abs(lines[0].at - 1.1) < .001
+                    && lines[0].characterUnits.length === 2 && lines[0].words === "onetwo"
+            }))
+        }
+    }
+'@
+        $desktopQml.Insert($desktopQml.LastIndexOf('}'), "`n$desktopProbe`n") | Set-Content $desktopPath -Encoding utf8
+        $dashboardPath = Join-Path $env:YASB_CONFIG_HOME 'widgets\FrameDashboard\FrameDashboard.qml'
+        $dashboardQml = Get-Content $dashboardPath -Raw
+        $dashboardProbe = @'
+    Timer {
+        interval: 500
+        running: true
+        repeat: true
+        property int phase: 0
+        property var originalCpu: null
+        property var originalGpu: null
+        onTriggered: {
+            if (!FileStore.exists("desktop-dashboard-start") || !MonitorStore.desktopActive)
+                return
+            if (phase === 0 && MonitorStore.cpu && MonitorStore.gpu) {
+                originalCpu = MonitorStore.cpu
+                originalGpu = MonitorStore.gpu
+                dashboard.currentTab = 2
+                dashboard.open(true)
+                phase = 1
+            } else if (phase === 1 && panel.visible && MonitorStore.dashboardActive
+                       && MonitorStore.cpu.updateInterval === 1000 && MonitorStore.gpu.updateInterval === 2000) {
+                const shared = monitors.item?.cpu === originalCpu && monitors.item?.gpu === originalGpu
+                    && dashboard.player === MediaStore.player
+                FileStore.write("dashboard-shared.json", JSON.stringify({ shared, active: true }))
+                dashboard.close()
+                phase = 2
+            } else if (phase === 2 && !panel.visible && !MonitorStore.dashboardActive
+                       && MonitorStore.cpu.updateInterval === 2000 && MonitorStore.gpu.updateInterval === 4000) {
+                FileStore.write("dashboard-restored.json", JSON.stringify({
+                    shared: MonitorStore.cpu === originalCpu && MonitorStore.gpu === originalGpu,
+                    restored: true
+                }))
+                phase = 3
+            }
+        }
+    }
+'@
+        $dashboardQml.Insert($dashboardQml.LastIndexOf('}'), "`n$dashboardProbe`n") | Set-Content $dashboardPath -Encoding utf8
+    }
     # Start the actual window manager, ensure its IPC endpoint answers, then run YASB.
     & $wmcli start --config $wmConfig
     if ($LASTEXITCODE -ne 0) { throw "GlazeWM start failed" }
@@ -266,6 +334,22 @@ window_rules:
             $p.dataPath -match 'ashbornxs\.yasbelestia[\\/]FrameWelcome[\\/]settings\.json$' -and (Test-Path $p.scriptPath)
     } 90
     Copy-Item "$env:YASB_CONFIG_HOME\updates-smoke.json" "$evidence\updates-smoke.json"
+    if (Test-Path "$env:YASB_CONFIG_HOME\widgets\Shared\MediaStore.qml") {
+        Wait-For 'Desktop overlay uses shared media, CPU, RAM and GPU and parses timed lyrics' {
+            $p = Get-Content "$env:YASB_CONFIG_HOME\desktop-smoke.json" -Raw | ConvertFrom-Json
+            $p.visible -and $p.sharedPlayer -and $p.sharedCpu -and $p.sharedGpu -and
+                $p.sharedMemory -and $p.desktopDemand -and $p.parser
+        } 90
+        New-Item "$env:YASB_CONFIG_HOME\desktop-dashboard-start" -ItemType File | Out-Null
+        Wait-For 'Dashboard uses the same monitor instances at active refresh intervals' {
+            $p = Get-Content "$env:YASB_CONFIG_HOME\dashboard-shared.json" -Raw | ConvertFrom-Json
+            $p.shared -and $p.active
+        } 45
+        Wait-For 'Desktop monitor instances survive Dashboard closure with restored intervals' {
+            $p = Get-Content "$env:YASB_CONFIG_HOME\dashboard-restored.json" -Raw | ConvertFrom-Json
+            $p.shared -and $p.restored
+        } 45
+    }
     New-Item "$env:YASB_CONFIG_HOME\updates-scroll-start" -ItemType File | Out-Null
     Wait-For 'all twelve updates are reachable by scrolling while Update all remains visible' {
         $p = Get-Content "$env:YASB_CONFIG_HOME\updates-scroll.json" -Raw | ConvertFrom-Json
@@ -279,12 +363,12 @@ window_rules:
     if ($log -match 'Some widgets have errors|could not load.*using the built-in bar|uses the default theme, its theme could not load|Error loading config|Traceback \(most recent call last\)') {
         throw 'YASB logged a theme/widget load failure'
     }
-    $workspaceErrors = Select-String -Path "$env:YASB_CONFIG_HOME\yasb.log" -Pattern '(?:FrameGlazeWM(?:Control)?|FrameUtilities)\.qml.*(Error:|is not a type|Cannot assign|is not defined|Type .* unavailable)'
+    $workspaceErrors = Select-String -Path "$env:YASB_CONFIG_HOME\yasb.log" -Pattern '(?:FrameGlazeWM(?:Control)?|FrameUtilities|FrameDashboard|FrameDesktop|DesktopOverlay|MediaStore|MonitorStore|LyricsStore|RuntimeStore)\.qml.*(Error:|is not a type|Cannot assign|is not defined|Type .* unavailable)'
     if ($workspaceErrors) { $workspaceErrors | Out-Host; throw 'FrameGlazeWM emitted QML errors' }
     Write-Host 'PASS: real YASB 3.0 and GlazeWM integration'
 } finally {
     Get-ChildItem $env:YASB_CONFIG_HOME -Filter 'yasb.log*' -ErrorAction SilentlyContinue | Copy-Item -Destination $evidence -Force
-    foreach ($probeFile in @("windows-smoke.json", "control-smoke.json", "updates-smoke.json", "updates-scroll.json")) {
+    foreach ($probeFile in @("windows-smoke.json", "control-smoke.json", "updates-smoke.json", "updates-scroll.json", "desktop-smoke.json", "dashboard-shared.json", "dashboard-restored.json")) {
         if (Test-Path "$env:YASB_CONFIG_HOME\$probeFile") { Copy-Item "$env:YASB_CONFIG_HOME\$probeFile" $evidence -Force }
     }
     Get-ChildItem $evidence -Filter 'yasb.log*' | ForEach-Object { Get-Content $_.FullName -Tail 80 | Out-Host }

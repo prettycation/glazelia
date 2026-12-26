@@ -1,0 +1,4 @@
+singleton MediaStore 1.0 MediaStore.qml
+singleton MonitorStore 1.0 MonitorStore.qml
+singleton LyricsStore 1.0 LyricsStore.qml
+singleton RuntimeStore 1.0 RuntimeStore.qml

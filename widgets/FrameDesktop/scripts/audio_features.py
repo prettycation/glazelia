@@ -261,9 +261,12 @@ def stream(ole):
         features = Features()
         last = time.monotonic()
         packet_at = last
+        idle_sent = False
+        buffer_cleared = False
         while True:
             for length, data in capture.packets():
                 packet_at = time.monotonic()
+                buffer_cleared = False
                 mid, side = capture.downmix(length, data)
                 for channel, samples in enumerate((mid, side)):
                     current = remainders[channel] + samples
@@ -273,15 +276,19 @@ def stream(ole):
                     remainders[channel] = current[retained:]
             now = time.monotonic()
             if now - last >= LEVEL_INTERVAL:
-                if now - packet_at > 0.12:
+                if now - packet_at > 0.12 and not buffer_cleared:
                     for buffer in buffers:
                         buffer.extend([0.0] * WINDOW)
+                    buffer_cleared = True
                 if len(buffers[0]) == WINDOW:
                     features_data = features.update(list(buffers[0]), list(buffers[1]), rate, now - last)
-                    print(json.dumps(features_data, allow_nan=False), flush=True)
+                    # Preserve every active feature frame, but publish silence only on transition.
+                    if features_data["playing"] or not idle_sent:
+                        print(json.dumps(features_data, allow_nan=False), flush=True)
+                    idle_sent = not features_data["playing"]
 
                 last = now
-            time.sleep(0.008)
+            time.sleep(0.016 if idle_sent and now - packet_at > 1.0 else 0.008)
     finally:
         capture.close(ole)
 

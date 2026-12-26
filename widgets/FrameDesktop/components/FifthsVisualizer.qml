@@ -1,5 +1,6 @@
 import QtQuick
 import Yasb
+import "../../Shared"
 import "FifthsState.js" as State
 import "FifthsArt.js" as Art
 
@@ -13,8 +14,9 @@ Item {
     property bool dirty: true
 
     onColorsChanged: surface.requestPaint()
-    onVisibleChanged: {
-        if (visible) {
+    readonly property bool capturing: visible && RuntimeStore.pythonAvailable
+    onCapturingChanged: {
+        if (capturing) {
             startup.restart()
         } else {
             startup.stop()
@@ -29,18 +31,18 @@ Item {
 
     function stopped() {
         State.receive(animation, null)
-        if (visible) {
+        if (capturing) {
             startup.interval = 2000
             startup.restart()
         }
     }
 
-    Component.onCompleted: if (visible) startup.restart()
+    Component.onCompleted: if (capturing) startup.restart()
 
     Timer {
         id: startup
         interval: 500
-        onTriggered: if (scene.visible) capture.run()
+        onTriggered: if (scene.capturing && !capture.running) capture.run()
     }
 
     Process {

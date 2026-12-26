@@ -8,8 +8,10 @@ Item {
     id: widget
 
     component Settings: QtObject {
-        // Search public lyrics providers when no local LRC is available.
-        property bool onlineLyrics: true
+        property bool showClock: true
+        property bool showMeters: true
+        property bool showFifths: true
+        property bool showLyrics: true
         property var fifthsPalette: ({
             reference: "#ffffff",
             harmonic: "#ffffff",
@@ -30,13 +32,17 @@ Item {
     implicitHeight: 0
 
     Loader {
+        id: overlayLoader
         active: widget.bar.Window.window !== null && widget.primary
 
         sourceComponent: DesktopOverlay {
             bar: widget.bar
-            onlineLyrics: widget.settings.onlineLyrics
+            showClock: widget.settings.showClock
+            showMeters: widget.settings.showMeters
+            showFifths: widget.settings.showFifths
+            showLyrics: widget.settings.showLyrics
             fifthsPalette: widget.settings.fifthsPalette
-            visible: true
+            visible: widget.bar.Window.window?.visible ?? false
         }
     }
 }

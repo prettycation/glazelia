@@ -4,13 +4,17 @@ import QtQuick
 import QtQuick.Window
 import Yasb
 import Yasb.Bar
+import "../../Shared"
 
 // The preset's coordinates use a 1920 x 1080 reference canvas.
 Window {
     id: desktop
 
     required property BarBase bar
-    required property bool onlineLyrics
+    required property bool showClock
+    required property bool showMeters
+    required property bool showFifths
+    required property bool showLyrics
     required property var fifthsPalette
 
     readonly property var fonts: Qt.fontFamilies()
@@ -47,12 +51,38 @@ Window {
 
     onAvailableDesktopChanged: workAreaRefresh.restart()
     onDisplayDprChanged: workAreaRefresh.restart()
-    onVisibleChanged: if (visible) workAreaRefresh.restart()
+    readonly property string serviceKey: "desktop:" + bar.screenName
+    readonly property bool metersActive: visible && showMeters
+    readonly property bool lyricsActive: visible && showLyrics
+    function updateDemand() {
+        MediaStore.demand(serviceKey, true, visible, showLyrics)
+        MonitorStore.demand(serviceKey, true, metersActive)
+    }
+    onVisibleChanged: {
+        updateDemand()
+        if (visible) workAreaRefresh.restart()
+    }
+    onMetersActiveChanged: updateDemand()
+    onLyricsActiveChanged: updateDemand()
+    Component.onCompleted: {
+        RuntimeStore.check()
+        updateDemand()
+    }
+    Component.onDestruction: {
+        MediaStore.release(serviceKey)
+        MonitorStore.release(serviceKey)
+    }
+    Connections {
+        target: RuntimeStore
+        function onPythonAvailableChanged() {
+            if (RuntimeStore.pythonAvailable && desktop.visible) workAreaRefresh.restart()
+        }
+    }
 
     Timer {
         id: workAreaRefresh
         interval: 150
-        onTriggered: if (desktop.visible) workArea.run()
+        onTriggered: if (desktop.visible && RuntimeStore.pythonAvailable) workArea.run()
     }
 
     Process {
@@ -66,14 +96,15 @@ Window {
     Timer {
         interval: 1000
         repeat: true
-        running: desktop.visible
+        running: desktop.visible && desktop.showClock
+        triggeredOnStart: true
         onTriggered: desktop.now = new Date()
     }
 
-    NowPlaying { id: player; positionInterval: 50 }
-    CpuMonitor { id: processor; updateInterval: 2000 }
-    MemoryMonitor { id: memory; updateInterval: 2000 }
-    GpuMonitor { id: graphics; updateInterval: 4000 }
+    readonly property var player: MediaStore.player
+    readonly property var processor: MonitorStore.cpu
+    readonly property var memory: MonitorStore.memory
+    readonly property var graphics: MonitorStore.gpu
 
     component Readout: Text {
         color: desktop.bar.theme.colors.text
@@ -92,6 +123,7 @@ Window {
         y: Math.round((desktop.height - height * scale) / 2)
 
         Column {
+            visible: desktop.showClock
             x: 48
             y: 54
             spacing: -7
@@ -109,6 +141,7 @@ Window {
 
         // The preset's faint snake sits behind the circular meters.
         Canvas {
+            visible: desktop.showMeters
             x: 31
             y: 325
             width: 679
@@ -132,6 +165,7 @@ Window {
         }
 
         DesktopGauge {
+            visible: desktop.showMeters
             x: 346; y: 299
             width: 151; height: 126
             label: "CPU"
@@ -139,9 +173,10 @@ Window {
             fontFamily: desktop.faceFont
             iconFamily: desktop.gaugeIcons
             accent: Qt.lighter("#d0d0d0", 1.35)
-            value: processor.data.percent.total
+            value: desktop.processor?.data.percent.total ?? -1
         }
         DesktopGauge {
+            visible: desktop.showMeters
             x: 200; y: 453
             width: 146; height: 132
             label: "RAM"
@@ -149,12 +184,13 @@ Window {
             fontFamily: desktop.faceFont
             iconFamily: desktop.gaugeIcons
             accent: Qt.lighter("#d0d0d0", 1.15)
-            value: memory.data.virtual.percent
-            auxiliary: memory.data.virtual.used / (1024 ** 3)
+            value: desktop.memory?.data.virtual.percent ?? -1
+            auxiliary: (desktop.memory?.data.virtual.used ?? 0) / (1024 ** 3)
             decimals: 1
             unit: "G"
         }
         DesktopGauge {
+            visible: desktop.showMeters
             x: 332; y: 598
             width: 166; height: 135
             label: "Temp"
@@ -162,12 +198,13 @@ Window {
             fontFamily: desktop.faceFont
             iconFamily: desktop.gaugeIcons
             accent: "#d0d0d0"
-            value: graphics.available && graphics.data.temp > 0 ? graphics.data.temp : -1
+            value: desktop.graphics?.available && desktop.graphics.data.temp > 0 ? desktop.graphics.data.temp : -1
             unit: "°"
         }
     }
 
     FifthsVisualizer {
+        visible: desktop.showFifths
         anchors.top: parent.top
         anchors.right: parent.right
         anchors.topMargin: desktop.topInset
@@ -177,6 +214,7 @@ Window {
     }
 
     Item {
+        visible: desktop.showLyrics
         anchors.bottom: parent.bottom
         anchors.right: parent.right
         anchors.bottomMargin: desktop.bottomInset
@@ -191,14 +229,11 @@ Window {
             scale: desktop.scaleFactor
             transformOrigin: Item.TopLeft
             title: player.available ? player.title : ""
-            artist: player.artist
             duration: player.duration
-            position: player.position
-            playing: player.playing
+            position: MediaStore.playhead
             fontFamily: desktop.fonts.includes("Noto Serif JP") ? "Noto Serif JP"
                 : desktop.fonts.includes("Yu Mincho") ? "Yu Mincho" : desktop.faceFont
             highlightColor: "#f38ba8"
-            fetchOnline: desktop.onlineLyrics
         }
     }
 }
