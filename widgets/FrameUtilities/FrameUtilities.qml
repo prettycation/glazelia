@@ -250,14 +250,14 @@ Item {
     }
 
     // An update in the updates card: its source's glyph, its name and versions, a cross to skip this version and a
-    // button to install it
+    // button to update it
     component UpdateRow: RowLayout {
         id: row
 
         required property string glyph
         required property string name
         property string detail
-        property string action: qsTr("Install")
+        property string action: qsTr("Update")
         property bool skippable: false
 
         signal install
@@ -599,7 +599,7 @@ Item {
                 }
             }
 
-            // Updates: the fork's, and confirmed WinGet and Scoop packages, each to install or skip
+            // Updates: the fork's, and confirmed WinGet and Scoop packages, each to update or skip
             Rectangle {
                 Layout.fillWidth: true
                 implicitHeight: updatesColumn.implicitHeight + 28
@@ -744,7 +744,7 @@ Item {
                         }
                     }
 
-                    // Install the managed packages in a single terminal; always visible below the list.
+                    // Update the managed packages in a single terminal; always visible below the list.
                     RowLayout {
                         Layout.fillWidth: true
                         visible: updatesColumn.listed && utilities.packageUpdates.length > 1
