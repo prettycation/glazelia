@@ -40,6 +40,20 @@ public static class BarCheck {
     [DllImport("user32.dll")] private static extern bool EnumWindows(EnumProc proc, IntPtr arg);
     [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr hwnd);
     [DllImport("user32.dll", CharSet=CharSet.Unicode)] private static extern int GetWindowText(IntPtr hwnd, StringBuilder text, int max);
+    public static bool Above(string panel, string fixture) {
+        int index = 0, panelIndex = -1, fixtureIndex = -1;
+        EnumWindows((hwnd, arg) => {
+            var title = new StringBuilder(256);
+            GetWindowText(hwnd, title, title.Capacity);
+            if (IsWindowVisible(hwnd)) {
+                if (title.ToString() == panel) panelIndex = index;
+                if (title.ToString() == fixture) fixtureIndex = index;
+                index++;
+            }
+            return true;
+        }, IntPtr.Zero);
+        return panelIndex >= 0 && fixtureIndex >= 0 && panelIndex < fixtureIndex;
+    }
     public static int Count() {
         int count = 0;
         EnumWindows((hwnd, arg) => {
@@ -221,6 +235,137 @@ window_rules:
     }
 '@
     $utilitiesQml.Insert($utilitiesQml.LastIndexOf('}'), "`n$utilitiesProbe`n") | Set-Content $utilitiesPath -Encoding utf8
+    # Exercise the actual status popout and utilities drawer against their shared native Wi-Fi service.
+    $statusPath = Join-Path $env:YASB_CONFIG_HOME 'widgets\FrameStatus\FrameStatus.qml'
+    $statusQml = Get-Content $statusPath -Raw
+    $statusProbe = @'
+    property Window stackingFixture: Window {
+        title: "Glazelia CI stacking fixture"
+        flags: Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.WindowDoesNotAcceptFocus
+        x: statusIcons.bar.x + statusIcons.bar.width
+        y: statusIcons.bar.y
+        width: 400
+        height: 600
+        color: "#222222"
+    }
+    Timer {
+        interval: 300
+        running: true
+        repeat: true
+        property int phase: 0
+        onTriggered: {
+            const panel = statusIcons.bar.popout
+            const count = Object.keys(WifiStore.consumers).length
+            if (!FileStore.exists("panel-regressions-start"))
+                return
+            if (phase === 0 && !wifi.watching && count === 0) {
+                // First show and hide the real popout, then place another topmost window above it.
+                panel.title = "Glazelia CI hover panel"
+                panel.hoveredWidget = networkPart
+                phase = 1
+            } else if (phase === 1 && panel.visible && wifi.watching && count === 1) {
+                panel.hoveredWidget = null
+                panel.close()
+                phase = 2
+            } else if (phase === 2 && !panel.visible && !wifi.watching && count === 0) {
+                stackingFixture.show()
+                stackingFixture.raise()
+                phase = 3
+            } else if (phase === 3 && stackingFixture.visible) {
+                panel.hoveredWidget = networkPart
+                phase = 4
+            } else if (phase === 4 && panel.visible && wifi.watching && count === 1) {
+                FileStore.write("wifi-status-open.json", JSON.stringify({
+                    shared: wifi === WifiStore.wifi, watching: wifi.watching, count,
+                    visible: panel.visible, acceptsFocus: !(panel.flags & Qt.WindowDoesNotAcceptFocus),
+                    available: wifi.available
+                }))
+                phase = 5
+            } else if (phase === 5 && count === 2 && wifi.watching && FileStore.exists("wifi-status-close")) {
+                FileStore.write("wifi-both-open.json", JSON.stringify({watching: wifi.watching, count}))
+                panel.hoveredWidget = null
+                panel.close()
+                stackingFixture.hide()
+                phase = 6
+            } else if (phase === 6 && !panel.visible && count === 1 && wifi.watching) {
+                FileStore.write("wifi-status-closed.json", JSON.stringify({watching: wifi.watching, count}))
+                phase = 7
+            }
+        }
+    }
+'@
+    $statusQml.Insert($statusQml.LastIndexOf('}'), "`n$statusProbe`n") | Set-Content $statusPath -Encoding utf8
+    $utilitiesQml = Get-Content $utilitiesPath -Raw
+    $wifiProbe = @'
+    Timer {
+        interval: 300
+        running: true
+        repeat: true
+        property int phase: 0
+        onTriggered: {
+            if (!FileStore.exists("wifi-utilities-start"))
+                return
+            const count = Object.keys(WifiStore.consumers).length
+            if (phase === 0 && wifi.watching && count === 1) {
+                drawer.open(true)
+                phase = 1
+            } else if (phase === 1 && drawer.visible && wifi.watching && count === 2) {
+                FileStore.write("wifi-utilities-open.json", JSON.stringify({shared: wifi === WifiStore.wifi, watching: wifi.watching}))
+                phase = 2
+            } else if (phase === 2 && FileStore.exists("wifi-utilities-close") && count === 1) {
+                drawer.close()
+                phase = 3
+            } else if (phase === 3 && !drawer.visible && !wifi.watching && count === 0) {
+                FileStore.write("wifi-all-closed.json", JSON.stringify({watching: wifi.watching, count}))
+                phase = 4
+            }
+        }
+    }
+'@
+    $utilitiesQml.Insert($utilitiesQml.LastIndexOf('}'), "`n$wifiProbe`n") | Set-Content $utilitiesPath -Encoding utf8
+    # A deterministic picture in the test copy makes the real mask layer render even without a profile photo.
+    '<svg xmlns="http://www.w3.org/2000/svg" width="192" height="192"><rect width="192" height="192" fill="white"/></svg>' |
+        Set-Content "$env:YASB_CONFIG_HOME\ci-avatar.svg" -Encoding utf8
+    $powerPath = Join-Path $env:YASB_CONFIG_HOME 'widgets\FramePowerMenu\FramePowerMenu.qml'
+    $powerQml = (Get-Content $powerPath -Raw).Replace('source: user.picture', 'source: Qt.resolvedUrl("../../ci-avatar.svg")')
+    $powerQml = $powerQml.Replace('layer.enabled: visible', "id: avatarLayer`n                                layer.enabled: visible")
+    $powerProbe = @'
+            Timer {
+                interval: 300
+                running: true
+                repeat: true
+                property bool captured: false
+                onTriggered: {
+                    if (captured || picture.status !== Image.Ready || !avatarLayer.visible || window.reveal < .99)
+                        return
+                    captured = true
+                    avatar.grabToImage(result => {
+                        FileStore.write("avatar-smoke.json", JSON.stringify({
+                            rendered: String(result.url).length > 0, fit: window.fit,
+                            avatarWidth: avatar.width, avatarHeight: avatar.height,
+                            textureWidth: avatarLayer.layer.textureSize.width, textureHeight: avatarLayer.layer.textureSize.height,
+                            maskWidth: circle.layer.textureSize.width, maskHeight: circle.layer.textureSize.height,
+                            smooth: avatarLayer.layer.smooth
+                        }))
+                        window.dismiss("")
+                    })
+                }
+            }
+'@
+    $powerQml = $powerQml.Replace('property real reveal: 0', "property real reveal: 0`n$powerProbe")
+    $powerStart = @'
+    Timer {
+        interval: 300
+        running: true
+        repeat: true
+        property bool tested: false
+        onTriggered: if (!tested && FileStore.exists("avatar-start")) {
+            tested = true
+            powerMenu.open()
+        }
+    }
+'@
+    $powerQml.Insert($powerQml.LastIndexOf('}'), "`n$powerStart`n") | Set-Content $powerPath -Encoding utf8
     # Verify real QML singletons with the actual desktop overlay and dashboard.
     if (Test-Path "$env:YASB_CONFIG_HOME\widgets\Shared\MediaStore.qml") {
         $desktopPath = Join-Path $env:YASB_CONFIG_HOME 'widgets\FrameDesktop\FrameDesktop.qml'
@@ -350,6 +495,36 @@ window_rules:
             $p.shared -and $p.restored
         } 45
     }
+    New-Item "$env:YASB_CONFIG_HOME\panel-regressions-start" -ItemType File | Out-Null
+    Wait-For 'network popout enables shared native Wi-Fi monitoring' {
+        $p = Get-Content "$env:YASB_CONFIG_HOME\wifi-status-open.json" -Raw | ConvertFrom-Json
+        $p.shared -and $p.watching -and $p.count -eq 1 -and $p.visible -and !$p.acceptsFocus
+    } 45
+    Wait-For 'reopened non-activating hover panel is above another real topmost window' {
+        [BarCheck]::Above('Glazelia CI hover panel', 'Glazelia CI stacking fixture')
+    } 20
+    New-Item "$env:YASB_CONFIG_HOME\wifi-utilities-start" -ItemType File | Out-Null
+    Wait-For 'both panels use the same Wi-Fi instance concurrently' {
+        $p = Get-Content "$env:YASB_CONFIG_HOME\wifi-utilities-open.json" -Raw | ConvertFrom-Json
+        $p.shared -and $p.watching
+    } 45
+    New-Item "$env:YASB_CONFIG_HOME\wifi-status-close" -ItemType File | Out-Null
+    Wait-For 'closing status keeps Wi-Fi monitoring active for utilities' {
+        $p = Get-Content "$env:YASB_CONFIG_HOME\wifi-status-closed.json" -Raw | ConvertFrom-Json
+        $p.watching -and $p.count -eq 1
+    } 45
+    New-Item "$env:YASB_CONFIG_HOME\wifi-utilities-close" -ItemType File | Out-Null
+    Wait-For 'closing both panels stops Wi-Fi monitoring' {
+        $p = Get-Content "$env:YASB_CONFIG_HOME\wifi-all-closed.json" -Raw | ConvertFrom-Json
+        !$p.watching -and $p.count -eq 0
+    } 45
+    New-Item "$env:YASB_CONFIG_HOME\avatar-start" -ItemType File | Out-Null
+    Wait-For 'power-menu avatar and circular mask render with doubled texture resolution' {
+        $p = Get-Content "$env:YASB_CONFIG_HOME\avatar-smoke.json" -Raw | ConvertFrom-Json
+        $p.rendered -and $p.smooth -and $p.avatarWidth -gt 0 -and $p.avatarHeight -gt 0 -and
+            $p.textureWidth -eq (2 * $p.avatarWidth) -and $p.textureHeight -eq (2 * $p.avatarHeight) -and
+            $p.maskWidth -eq $p.textureWidth -and $p.maskHeight -eq $p.textureHeight
+    } 45
     New-Item "$env:YASB_CONFIG_HOME\updates-scroll-start" -ItemType File | Out-Null
     Wait-For 'all twelve updates are reachable by scrolling while Update all remains visible' {
         $p = Get-Content "$env:YASB_CONFIG_HOME\updates-scroll.json" -Raw | ConvertFrom-Json
@@ -370,12 +545,12 @@ window_rules:
     if ($log -match 'Some widgets have errors|could not load.*using the built-in bar|uses the default theme, its theme could not load|Error loading config|Traceback \(most recent call last\)') {
         throw 'YASB logged a theme/widget load failure'
     }
-    $workspaceErrors = Select-String -Path "$env:YASB_CONFIG_HOME\yasb.log" -Pattern '(?:FrameGlazeWM(?:Control)?|FrameUtilities|FrameDashboard|OverviewPage|PerformancePage|MediaPage|FrameDesktop|DesktopOverlay|MediaStore|MonitorStore|LyricsStore|RuntimeStore)\.qml.*(Error:|is not a type|Cannot assign|is not defined|Type .* unavailable)'
+    $workspaceErrors = Select-String -Path "$env:YASB_CONFIG_HOME\yasb.log" -Pattern '(?:FrameGlazeWM(?:Control)?|FrameUtilities|FrameStatus|FramePowerMenu|Popout|WifiStore|WifiDemand|FrameDashboard|OverviewPage|PerformancePage|MediaPage|FrameDesktop|DesktopOverlay|MediaStore|MonitorStore|LyricsStore|RuntimeStore)\.qml.*(Error:|is not a type|Cannot assign|is not defined|Type .* unavailable)'
     if ($workspaceErrors) { $workspaceErrors | Out-Host; throw 'Theme widget emitted QML errors' }
     Write-Host 'PASS: real YASB 3.0 and GlazeWM integration'
 } finally {
     Get-ChildItem $env:YASB_CONFIG_HOME -Filter 'yasb.log*' -ErrorAction SilentlyContinue | Copy-Item -Destination $evidence -Force
-    foreach ($probeFile in @("windows-smoke.json", "control-smoke.json", "updates-smoke.json", "updates-scroll.json", "desktop-smoke.json", "dashboard-shared.json", "dashboard-restored.json")) {
+    foreach ($probeFile in @("windows-smoke.json", "control-smoke.json", "updates-smoke.json", "updates-scroll.json", "desktop-smoke.json", "dashboard-shared.json", "dashboard-restored.json", "wifi-status-open.json", "wifi-utilities-open.json", "wifi-both-open.json", "wifi-status-closed.json", "wifi-all-closed.json", "avatar-smoke.json")) {
         if (Test-Path "$env:YASB_CONFIG_HOME\$probeFile") { Copy-Item "$env:YASB_CONFIG_HOME\$probeFile" $evidence -Force }
     }
     Get-ChildItem $evidence -Filter 'yasb.log*' | ForEach-Object { Get-Content $_.FullName -Tail 80 | Out-Host }
