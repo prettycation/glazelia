@@ -109,8 +109,8 @@ Item {
                         Loader {
                             id: halo
                             anchors.centerIn: parent
-                            width: word.width + 26
-                            height: word.height + 24
+                            width: word.width + 6
+                            height: word.height * .82
                             active: word.visible && word.age >= 0 && word.release < .98
                             opacity: word.colorMix
                             sourceComponent: Shape {
@@ -126,12 +126,12 @@ Item {
                                         GradientStop {
                                             position: 0
                                             color: Qt.rgba(scene.highlightColor.r, scene.highlightColor.g,
-                                                           scene.highlightColor.b, .28)
+                                                           scene.highlightColor.b, .20)
                                         }
                                         GradientStop {
-                                            position: .55
+                                            position: .43
                                             color: Qt.rgba(scene.highlightColor.r, scene.highlightColor.g,
-                                                           scene.highlightColor.b, .08)
+                                                           scene.highlightColor.b, .045)
                                         }
                                         GradientStop {
                                             position: 1

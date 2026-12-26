@@ -20,7 +20,6 @@ Item {
     readonly property string track: title ? [artist, title].filter(part => part).join(" - ") : ""
     property var lines: []
     property string plainLyrics: ""
-    property bool loading: false
     property bool retryLocalCache: false
     property var request: null
     property var cache: new Map()
@@ -129,7 +128,6 @@ Item {
         cancel()
         lines = []
         plainLyrics = ""
-        loading = false
         retryLocalCache = true
         if (!track)
             return
@@ -143,7 +141,6 @@ Item {
         if (cache.has(track)) {
             lines = cache.get(track)
         } else if (readLxCache || fetchOnline) {
-            loading = true
             lookup.restart()
         }
     }
@@ -164,7 +161,6 @@ Item {
     }
 
     function finish(found: var) {
-        loading = false
         lines = found
         if (found.length) {
             if (cache.size >= 48)
@@ -352,10 +348,10 @@ Item {
     Text {
         anchors.bottom: parent.bottom
         anchors.right: parent.right
-        visible: view.title !== "" && view.lines.length === 0
-        text: view.plainLyrics || (view.loading ? "正在查找歌词…" : "暂无同步歌词")
-        width: view.plainLyrics ? Math.min(420, view.width) : implicitWidth
-        maximumLineCount: view.plainLyrics ? 12 : 1
+        visible: view.title !== "" && view.lines.length === 0 && view.plainLyrics.length > 0
+        text: view.plainLyrics
+        width: Math.min(420, view.width)
+        maximumLineCount: 12
         wrapMode: Text.Wrap
         elide: Text.ElideRight
         horizontalAlignment: Text.AlignRight
