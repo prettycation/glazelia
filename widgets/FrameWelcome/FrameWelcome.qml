@@ -52,7 +52,8 @@ Item {
     readonly property int current: mode === "changes" ? pages.length : page
     // Notes newer than this version show in "changes"; 0 shows them all
     property int changesSince: 0
-    property var checks: ({})
+    readonly property var check: ThemeSettings.check
+    readonly property var checks: check.data ?? ({})
     property bool taskbarAutoHide: false
     property string configText: ""
     // The row of "Where things are" the pictures show
@@ -168,7 +169,7 @@ Item {
         mode = newMode === "changes" ? "changes" : "guide"
         page = Math.max(0, pages.indexOf(newMode))
         configText = FileStore.read(configFile).replace(/\r\n/g, "\n")
-        check.run()
+        if (!check.running) check.run()
         runTaskbar("", "")
         const screen = Qt.application.screens[0]
         guide.x = screen.virtualX + (screen.width - guide.width) / 2
@@ -277,15 +278,6 @@ Item {
         running: guide.visible && welcome.mode === "guide" && welcome.page === welcome.pages.indexOf("keys")
             && !keysHover.hovered
         onTriggered: welcome.keyIndex = (welcome.keyIndex + 1) % welcome.keys.length
-    }
-
-    Process {
-        id: check
-
-        command: ["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File",
-            welcome.localPath(Qt.resolvedUrl("setup-check.ps1"))]
-        format: "json"
-        onFinished: welcome.checks = data ?? {}
     }
 
     // Draws the wallpaper's colours again with this Material You scheme and mode, through matugen/apply.ps1
@@ -1400,13 +1392,13 @@ Item {
                                         spacing: 0
 
                                         Label {
-                                            text: qsTr("Temperatures, clocks and voltages on the dashboard")
+                                            text: qsTr("Extra CPU and disk sensors on the dashboard")
                                             font.weight: 600
                                         }
                                         Label {
                                             Layout.fillWidth: true
                                             text: !welcome.checks.pawnio ? qsTr("Needs PawnIO: winget install namazso.PawnIO")
-                                                : qsTr("Of the CPU and the GPU, Intel, AMD or NVIDIA. Runs a small task as administrator from startup with LibreHardwareMonitor's library, which only writes a file for the dashboard.")
+                                                : qsTr("Adds CPU temperature, voltage and power, plus disk SMART details. Runs LibreHardwareMonitor as SYSTEM while the dashboard requests readings.")
                                             color: welcome.secondaryColor
                                             font.pixelSize: 11
                                         }

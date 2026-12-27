@@ -820,25 +820,25 @@ ColumnLayout {
 
                             Layout.fillWidth: true
                             name: "CPU"
-                            value: monitors.item?.cpu.data.percent.total ?? 0
+                            value: monitors.item?.cpu?.data.percent.total ?? 0
                             note: temp > 0 ? `${Math.round(temp)} °C` : ""
                         }
 
                         Meter {
-                            readonly property real used: monitors.item?.memory.data.virtual?.used ?? 0
+                            readonly property real used: monitors.item?.memory?.data.virtual?.used ?? 0
 
                             Layout.fillWidth: true
                             name: "RAM"
-                            value: monitors.item?.memory.data.virtual?.percent ?? 0
+                            value: monitors.item?.memory?.data.virtual?.percent ?? 0
                             note: used > 0 ? `${dashboard.gigabytes(used)} GB` : ""
                         }
 
                         Meter {
-                            readonly property real temp: dashboard.sensors.gpu?.temp || monitors.item?.gpu.data.temp || 0
+                            readonly property real temp: monitors.item?.gpu?.data.temp || 0
 
                             Layout.fillWidth: true
                             name: "GPU"
-                            value: monitors.item?.gpu.data.utilization ?? 0
+                            value: monitors.item?.gpu?.data.utilization ?? 0
                             note: temp > 0 ? `${Math.round(temp)} °C` : ""
                         }
                     }

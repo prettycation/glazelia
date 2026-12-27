@@ -7,8 +7,10 @@
 #   the fallback, when Windows has none to give.
 # - while -State exists (FrameWelcome's taskbar.ps1 -Hide on writes it), hides Windows' taskbar again every
 #   2 seconds, as Explorer shows it again when it restarts. taskbar.ps1 wakes it when it writes or deletes the file.
-# - once YASB is gone, after a quit or a crash, gives the taskbar back through taskbar.ps1 -Hide off, and exits.
-# Between those it waits, with no CPU, and keeps as little memory as it can.
+# - every 2 seconds, writes fullscreen.txt beside -Out: the foreground fullscreen monitor's origin, or empty.
+# - once YASB is gone, after a quit or a crash, gives the taskbar back through taskbar.ps1 -Hide off, and exits;
+#   not when another YASB starts within 5 seconds, as a reload does.
+# Between those it waits, with next to no CPU, and keeps as little memory as it can.
 param(
     [string]$Out,
     [string]$State,
@@ -68,6 +70,34 @@ public static class MainWallpaper {
         return "";
     }
 }
+[StructLayout(LayoutKind.Sequential)] public struct MonitorInfo { public int Size; public WallRect Monitor, Work; public uint Flags; }
+public static class Foreground {
+    [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr window, out WallRect rect);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
+    [DllImport("user32.dll")] static extern IntPtr MonitorFromWindow(IntPtr window, uint flags);
+    [DllImport("user32.dll")] static extern bool GetMonitorInfo(IntPtr monitor, ref MonitorInfo info);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    static extern int GetClassName(IntPtr window, System.Text.StringBuilder name, int size);
+
+    // The window in front covers its whole screen, and isn't the desktop or one of YASB's own
+    public static string Fullscreen(uint yasb) {
+        IntPtr window = GetForegroundWindow();
+        if (window == IntPtr.Zero) return "";
+        uint process;
+        GetWindowThreadProcessId(window, out process);
+        if (process == yasb) return "";
+        var name = new System.Text.StringBuilder(64);
+        GetClassName(window, name, 64);
+        string kind = name.ToString();
+        if (kind == "Progman" || kind == "WorkerW" || kind == "Shell_TrayWnd") return "";
+        WallRect r;
+        var info = new MonitorInfo { Size = Marshal.SizeOf(typeof(MonitorInfo)) };
+        if (!GetWindowRect(window, out r) || !GetMonitorInfo(MonitorFromWindow(window, 2), ref info)) return "";
+        return r.Left <= info.Monitor.Left && r.Top <= info.Monitor.Top && r.Right >= info.Monitor.Right && r.Bottom >= info.Monitor.Bottom
+            ? info.Monitor.Left + "," + info.Monitor.Top : "";
+    }
+}
 "@
 
 $yasb = Get-Process -Id $Watch -ErrorAction SilentlyContinue
@@ -87,6 +117,11 @@ $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Control Panel\Desktop
 $arm = { [void][Native]::RegNotifyChangeKeyValue($key.Handle.DangerousGetHandle(), $false, 0x10000004,
         $changed.SafeWaitHandle.DangerousGetHandle(), $true) }
 $last = $null
+# Keep automatic drawers off the foreground monitor only. Qt uses the same desktop origins.
+$engineFile = Join-Path (Split-Path $Out) 'engine-state.txt'
+$engineState = $null
+$fullFile = Join-Path (Split-Path $Out) 'fullscreen.txt'
+$wasFull = $null
 $woke = 0
 while ($true) {
     if ($woke -eq 0) {
@@ -103,10 +138,39 @@ while ($true) {
     }
     $hidden = $State -and [IO.File]::Exists($State)
     if ($hidden) { [Native]::HideTaskbars() }
-    $woke = [Threading.WaitHandle]::WaitAny($events, $(if ($hidden) { 2000 } else { -1 }))
+    $full = [Foreground]::Fullscreen([uint32]$Watch)
+    if ($full -ne $wasFull) {
+        $wasFull = $full
+        try { [IO.File]::WriteAllText($fullFile, $full) } catch {}
+    }
+    # Only reread config.json when a running Engine saves it. It keeps stale selections after exiting.
+    $stamp = ''
+    foreach ($name in 'wallpaper64', 'wallpaper32') {
+        foreach ($app in [Diagnostics.Process]::GetProcessesByName($name)) {
+            try {
+                $config = Join-Path (Split-Path -LiteralPath $app.MainModule.FileName) 'config.json'
+                if ([IO.File]::Exists($config)) { $stamp = [string][IO.File]::GetLastWriteTimeUtc($config).Ticks }
+            } catch {} finally { $app.Dispose() }
+        }
+        if ($stamp) { break }
+    }
+    if ($stamp -ne $engineState) {
+        try { [IO.File]::WriteAllText($engineFile, $stamp); $engineState = $stamp } catch {}
+    }
+    $woke = [Threading.WaitHandle]::WaitAny($events, 2000)
     if ($woke -eq 2) { break }
 }
 
-if ($State -and [IO.File]::Exists($State)) {
+[IO.File]::WriteAllText($fullFile, '')
+[IO.File]::WriteAllText($engineFile, '')
+if (-not $State -or -not [IO.File]::Exists($State)) { exit }
+# A reload starts the next YASB a moment later, which keeps the taskbar hidden and needs the state as it is: giving
+# the taskbar back then would show it, and the next hiding would take "shown" for how it was before
+$next = $null
+for ($i = 0; $i -lt 10 -and -not $next; $i++) {
+    Start-Sleep -Milliseconds 500
+    $next = Get-Process yasb -ErrorAction SilentlyContinue | Where-Object { $_.Id -ne $Watch -and $_.SessionId -eq [Diagnostics.Process]::GetCurrentProcess().SessionId }
+}
+if (-not $next -and $State -and [IO.File]::Exists($State)) {
     & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot '..\FrameWelcome\taskbar.ps1') -Hide off -State $State | Out-Null
 }

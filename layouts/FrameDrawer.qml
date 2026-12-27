@@ -3,6 +3,7 @@ import QtQuick.Effects
 import QtQuick.Shapes
 import Yasb.Common
 import Yasb.Bar
+import "../widgets/FrameWelcome"
 
 // A panel that grows out of a bar's inner edge, on any edge, with a curve into the bar at each end; its contents slide
 // out with it. Used by widgets as `FrameDrawer { bar: ...; SomeItem {} }` after importing this folder.
@@ -75,6 +76,9 @@ PopupWindow {
             }
             return
         }
+        // What opens by itself (notifications, the volume, a hover) stays off a game or video filling the screen
+        if (!pin && ThemeSettings.fullscreen(bar.screenName))
+            return
         drawer.pinned = pin
         exit.stop()
         drawer.framesUntilHidden = 0

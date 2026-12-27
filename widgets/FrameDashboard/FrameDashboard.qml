@@ -148,6 +148,8 @@ Item {
     }
 
     function open(pin: bool) {
+        if (!pin && !panel.visible && ThemeSettings.fullscreen(bar.screenName))
+            return
         closeTimer.stop()
         if (panel.visible && !exit.running) {
             // A hover doesn't undo the hotkey, the hotkey keeps a hovered dashboard open
@@ -236,9 +238,11 @@ Item {
     readonly property var player: MediaStore.player
     readonly property string serviceKey: "dashboard:" + bar.screenName
     readonly property bool mediaVisible: panel.visible && currentTab === 1
+    readonly property bool performanceVisible: panel.visible && currentTab === 2
+    onPerformanceVisibleChanged: updateDemand()
     function updateDemand() {
         MediaStore.demand(serviceKey, false, panel.visible, mediaVisible)
-        MonitorStore.demand(serviceKey, false, panel.visible)
+        MonitorStore.demand(serviceKey, false, panel.visible, performanceVisible)
     }
     onMediaVisibleChanged: updateDemand()
     Component.onCompleted: updateDemand()
@@ -393,29 +397,8 @@ Item {
         active: panel.visible
     }
 
-    Process {
-        command: ["nvidia-smi.exe", "--query-gpu=clocks.gr", "--format=csv,noheader,nounits"]
-        interval: 2000
-        active: panel.visible && dashboard.currentTab === 2 && !dashboard.sensors.gpu
-            && !!MonitorStore.gpu?.available && /nvidia/i.test(MonitorStore.gpu.data.name)
-        onFinished: dashboard.gpuClock = parseInt(output) || 0
-        onFailed: dashboard.gpuClock = 0
-    }
-
-    // The disks, their health as Windows reports it and their lettered volumes, while the performance page shows
-    readonly property string drivesScript: decodeURIComponent(Qt.resolvedUrl("drives.ps1").toString().replace("file:///", ""))
-    readonly property var drives: drivesReader.data ?? null
-
-    Process {
-        id: drivesReader
-
-        command: [(Environment.value("SystemRoot") || "C:/Windows") + "/System32/WindowsPowerShell/v1.0/powershell.exe",
-            "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", dashboard.drivesScript]
-        format: "json"
-        interval: 60000
-        timeout: 20000
-        active: panel.visible && dashboard.currentTab === 2
-    }
+    readonly property var drives: MonitorStore.topology.data
+    readonly property var nativeDrives: MonitorStore.disk.item?.drives ?? []
 
     // The shared workers survive while other views need metrics; network remains on demand.
     QtObject {
@@ -427,8 +410,8 @@ Item {
     property list<real> downloadHistory: []
     property list<real> uploadHistory: []
     property int historyLength: 60
-    // What sensors.ps1 reads as administrator, when it's installed: disks, and cpu and gpu, each with temp, clock, voltage and
-    // power; empty while there is no fresh reading
+    // What sensors.ps1 reads as administrator, when it's installed: CPU sensors and supplemental disk SMART data. Empty while
+    // there is no fresh reading
     property var sensors: ({})
     readonly property string sensorsFile: "%ProgramFiles%/yasbelestia/sensors.json"
     property bool sensorsInstalled: FileStore.exists(sensorsFile)
@@ -441,8 +424,6 @@ Item {
         const known = extremes[part]
         return known ? qsTr("%1 – %2 °C").arg(Math.round(known.min)).arg(Math.round(known.max)) : ""
     }
-    // The NVIDIA card's core clock in MHz, from nvidia-smi while the performance page shows without sensors.ps1
-    property int gpuClock: 0
 
     // The parts of a detail line that have a value, joined
     function join(parts: list<string>): string {
@@ -477,25 +458,28 @@ Item {
         }
     }
 
-    // sensors.ps1's readings, only while the dashboard shows
+    // sensors.ps1's readings, and the temperatures' extremes (the gpu's from YASB), only while the dashboard shows
     Timer {
         interval: 2000
         repeat: true
-        running: dashboard.sensorsInstalled && panel.visible
+        running: panel.visible
         triggeredOnStart: true
         onTriggered: {
-            // Tells sensors.ps1 to read every two seconds; it reads nothing while the dashboard is closed
-            FileStore.write("%ProgramData%/yasbelestia/wanted", "")
-            let reading = {}
-            try {
-                reading = JSON.parse(FileStore.read(dashboard.sensorsFile) || "{}")
-            } catch (e) {
-                // Read while it was being written; the next one has it whole
+            if (dashboard.sensorsInstalled) {
+                // Tells sensors.ps1 to read every two seconds; it reads nothing while the dashboard is closed
+                FileStore.write("%ProgramData%/yasbelestia/wanted", "")
+                let reading = {}
+                try {
+                    reading = JSON.parse(FileStore.read(dashboard.sensorsFile) || "{}")
+                } catch (e) {
+                    // Read while it was being written; the next one has it whole
+                }
+                dashboard.sensors = Date.now() / 1000 - (reading.time ?? 0) < 10 ? reading : {}
             }
-            dashboard.sensors = Date.now() / 1000 - (reading.time ?? 0) < 10 ? reading : {}
             const extremes = Object.assign({}, dashboard.extremes)
+            const temps = { cpu: dashboard.sensors.cpu?.temp, gpu: monitors.item?.gpu?.data.temp }
             for (const part of ["cpu", "gpu"]) {
-                const temp = dashboard.sensors[part]?.temp
+                const temp = temps[part]
                 if (!temp)
                     continue
                 const known = extremes[part] ?? { min: temp, max: temp }

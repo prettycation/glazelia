@@ -25,6 +25,7 @@ bars:
       center:
         - FrameActiveWindow
       right:
+        - FrameMedia
         - FrameSystray
         - FrameStatus
         - FramePowerMenu

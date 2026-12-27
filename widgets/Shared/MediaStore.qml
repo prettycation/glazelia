@@ -9,7 +9,7 @@ QtObject {
 
     property var consumers: ({})
     readonly property bool desktopActive: Object.values(consumers).some(c => c.desktop && c.visible)
-    readonly property bool dashboardActive: Object.values(consumers).some(c => !c.desktop && c.visible)
+    readonly property bool timelineActive: Object.values(consumers).some(c => !c.desktop && c.visible)
     readonly property bool mediaActive: Object.values(consumers).some(c => !c.desktop && c.visible && c.lyrics)
     readonly property bool lyricsActive: mediaActive || Object.values(consumers).some(c => c.desktop && c.visible && c.lyrics)
 
@@ -25,7 +25,7 @@ QtObject {
     }
 
     readonly property NowPlaying player: NowPlaying {
-        positionInterval: store.lyricsActive ? 250 : store.dashboardActive ? 1000 : 30000
+        positionInterval: store.lyricsActive ? 250 : store.timelineActive ? 1000 : 30000
     }
     readonly property string trackKey: player.available && player.title
         ? JSON.stringify([player.appId, player.title, player.artist, player.albumTitle]) : ""
@@ -45,7 +45,7 @@ QtObject {
 
     onTrackKeyChanged: anchor(player.position)
     onLyricsActiveChanged: if (lyricsActive) anchor(player.position)
-    onDashboardActiveChanged: if (dashboardActive) anchor(player.position)
+    onTimelineActiveChanged: if (timelineActive) anchor(player.position)
     Component.onCompleted: anchor(player.position)
 
     readonly property Connections playerConnections: Connections {
@@ -60,7 +60,7 @@ QtObject {
     readonly property Timer clock: Timer {
         interval: store.mediaActive ? 33 : store.lyricsActive ? 50 : 1000
         repeat: true
-        running: (store.lyricsActive || store.dashboardActive) && store.player.playing
+        running: (store.lyricsActive || store.timelineActive) && store.player.playing
         triggeredOnStart: true
         onTriggered: store.playhead = store.estimate()
     }

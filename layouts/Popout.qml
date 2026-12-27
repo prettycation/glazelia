@@ -3,6 +3,7 @@ import QtQuick.Effects
 import QtQuick.Shapes
 import Yasb.Common
 import Yasb.Bar
+import "../widgets/FrameWelcome"
 
 // One panel for a whole bar, shared by every widget that declares `property Component popout`. Hovering such a
 // widget grows the panel out of the bar beside it with the contents sliding out from behind the bar; moving to
@@ -140,6 +141,8 @@ PopupWindow {
     }
 
     function open(target: Item) {
+        if (!visible && ThemeSettings.fullscreen(bar.screenName))
+            return
         closeTimer.stop()
         exit.stop()
         hideContents.stop()

@@ -31,7 +31,11 @@ Item {
     // is installed and folders otherwise; folders: the folder, none for your Pictures folder. Set in the guide
     property string source: ThemeSettings.wallpaperSource
     property list<string> folders: ThemeSettings.wallpaperFolder !== "" ? [ThemeSettings.wallpaperFolder] : []
-    property string engine: "C:/Program Files (x86)/Steam/steamapps/common/wallpaper_engine"
+    readonly property string engine: ThemeSettings.engine
+    onEngineChanged: {
+        if (engine && source !== "folders" && !listing.running)
+            listing.run()
+    }
     property string playlist: "YASB"
     property string listScript: localPath(Qt.resolvedUrl("wallpaper-engine.ps1"))
     property string filesScript: localPath(Qt.resolvedUrl("wallpaper-files.ps1"))
@@ -41,7 +45,7 @@ Item {
     readonly property int monitor: Math.max(0, screenList().findIndex(screen => screen.name === screenName))
     readonly property int screenCount: screenList().length
     property bool engineFound: false
-    readonly property bool engineMode: source === "wallpaperengine" || (source === "auto" && engineFound)
+    readonly property bool engineMode: engine !== "" && (source === "wallpaperengine" || (source === "auto" && engineFound))
     property var engineItems: []
     property var selected: ({})
     // [{ title, preview, key, group, kind }]: key is what favourites keep, group the folder it is in, kind "engine",
@@ -148,7 +152,9 @@ Item {
     readonly property var transitions: [
         { id: "circle", name: qsTr("Circle") }, { id: "circle_top", name: qsTr("Circle from the top") },
         { id: "diamond", name: qsTr("Diamond") }, { id: "split", name: qsTr("Split") }, { id: "zoom", name: qsTr("Zoom") },
-        { id: "hyperspeed", name: qsTr("Hyperspeed") }, { id: "sweep", name: qsTr("Sweep") }, { id: "", name: qsTr("No transition") }
+        { id: "hyperspeed", name: qsTr("Hyperspeed") }, { id: "sweep", name: qsTr("Sweep") },
+        { id: "drops", name: qsTr("Drops") }, { id: "dive", name: qsTr("Dive") }, { id: "transform", name: qsTr("Transform") },
+        { id: "", name: qsTr("No transition") }
     ]
     // The colours to filter by: how each shows, and the colour Wallhaven searches for it
     readonly property var colours: [
@@ -211,7 +217,7 @@ Item {
         havenMinimum = havenMinimums.some(m => m.id === filters.minimum) ? filters.minimum : havenMinimum
         analysis = JSON.parse(FileStore.read(analysisFile) || "{}")
         where.run()
-        if (source !== "folders")
+        if (source !== "folders" && engine && !listing.running)
             listing.run()
         else
             library.refresh()
@@ -464,7 +470,7 @@ Item {
         pending = null
         view = "library"
         moved = false
-        if (source !== "folders")
+        if (source !== "folders" && engine && !listing.running)
             listing.run()
         refreshLocal()
         if (monitor !== 0)
@@ -692,9 +698,13 @@ Item {
         } else {
             savedIndex = -1
             const project = engineItems.find(e => e.folder === item.key)?.project ?? ""
-            runEngine(setter, ["-control", "openWallpaper", "-file", project], false)
-            if (coversMain)
-                recolour(item.preview)
+            // When Engine isn't running, its preview goes under it as Windows' wallpaper first, so Engine starts over
+            // that instead of an older wallpaper; not while it runs, as Windows' wallpaper changing under it flickers.
+            // FrameWallpaperSync recolours from the preview once Engine saves it as shown
+            const pairs = targetMonitors().map(m => m + "|" + item.preview).join("|")
+            runEngine(setter, ["-control", "openWallpaper", "-file", project], false, false, "",
+                "if (-not (Get-Process wallpaper32, wallpaper64 -ErrorAction SilentlyContinue)) { & '"
+                + filesScript.replace(/'/g, "''") + "' -SetOn '" + pairs.replace(/'/g, "''") + "' }")
             const now = Object.assign({}, selected)
             for (const m of targetMonitors())
                 now["Monitor" + m] = item.key
@@ -711,11 +721,15 @@ Item {
     // Runs wallpaper64.exe with these arguments once for each target screen. wallpaper64.exe starts Wallpaper Engine
     // when it isn't running and returns before it is done: `ifRunning` skips it then, and gives it a moment to let go
     // of the desktop before Windows' wallpaper is set under it
-    function runEngine(process: var, args: var, ifRunning: bool) {
+    // `everyScreen` runs it on all of them, whatever the target; each with -monitor, as Engine ignores
+    // closeWallpaper without one. `afterwards` is more PowerShell run after it, only when it ran; `before` before it
+    function runEngine(process: var, args: var, ifRunning: bool, everyScreen: bool, afterwards: string, before = "") {
         const quote = text => "'" + String(text).replace(/'/g, "''") + "'"
         const exe = quote(engine + "/wallpaper64.exe")
-        const run = targetMonitors().map(m => `& ${exe} ${args.map(quote).join(" ")} -monitor ${m}`).join("; ")
-        process.command = ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", ifRunning
+        const monitors = everyScreen ? screenList().map((screen, i) => i) : targetMonitors()
+        const run = (before ? before + "; " : "") + monitors.map(m => `& ${exe} ${args.map(quote).join(" ")} -monitor ${m}`).join("; ")
+            + (afterwards ? "; " + afterwards : "")
+        process.command = ["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", ifRunning
             ? `if (Get-Process wallpaper32, wallpaper64 -ErrorAction SilentlyContinue) { ${run}; Start-Sleep -Milliseconds 800 }`
             : run]
         process.run()
@@ -730,11 +744,22 @@ Item {
         downloader.run()
     }
 
-    // A picture file: with Wallpaper Engine, it stops on those screens first, so Windows' wallpaper shows
+    // A picture file: with Wallpaper Engine, it closes on every screen first, even for a picture on one screen. Left on
+    // another, Engine paints its own picture of all the screens over Windows' wallpaper, black where it stopped, again
+    // and again
     function setPicture(path: string) {
         if (engineMode) {
             closer.path = path
-            runEngine(closer, ["-control", "closeWallpaper"], true)
+            selected = {}
+            // Then Engine quits, once it has saved that no screen has a wallpaper: left running with none, it greys
+            // the desktop after a while, and its CLI has no quit. Opening one of its wallpapers starts it again.
+            // It leaves Windows' fit at Span for its picture of all the screens; the picture set next would stretch
+            // over them, so Span goes back to Fill. Any other fit was picked by the user and stays
+            runEngine(closer, ["-control", "closeWallpaper"], true, true,
+                "Start-Sleep -Milliseconds 800; Get-Process wallpaper32, wallpaper64 -ErrorAction SilentlyContinue "
+                + "| Where-Object { $_.Path -and (Split-Path -LiteralPath $_.Path) -eq '"
+                + engine.replace(/\//g, "\\").replace(/'/g, "''") + "' } | Stop-Process -ErrorAction SilentlyContinue; "
+                + "& '" + filesScript.replace(/'/g, "''") + "' -UnSpan | Out-Null")
         } else {
             place(path)
         }
@@ -742,7 +767,7 @@ Item {
             recolour(path)
     }
 
-    // Every screen with the transition, or only this one, which Windows sets at once
+    // Every screen, or only the picked one; both with the transition, unless Windows' fit is Span or Tile
     function place(path: string) {
         if (target === "all" || screenCount < 2)
             library.setWallpaper(path)
@@ -1668,9 +1693,9 @@ Item {
                                 picker.save()
                             }
                         }
-                        // Cycles through YASB's transitions; only pictures set on every screen have one
+                        // Cycles through YASB's transitions; pictures only, Wallpaper Engine has its own
                         Chip {
-                            visible: picker.picked?.kind !== "engine" && (picker.target === "all" || picker.screenCount < 2)
+                            visible: picker.picked?.kind !== "engine"
                             glyph: "animation"
                             text: picker.transitions.find(t => t.id === ThemeSettings.wallpaperTransition)?.name ?? ""
                             tip: qsTr("The transition before a picture is set")
