@@ -21,6 +21,15 @@ QtObject {
     readonly property string oldSchemeFile: decodeURIComponent(Qt.resolvedUrl("../../matugen/scheme.txt").toString()
         .replace(/^file:\/\/\/(?=[A-Za-z]:)/, "").replace(/^file:/, ""))
 
+    // One installation check for all screens, the picker and the guide.
+    readonly property Process check: Process {
+        command: ["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File",
+            decodeURIComponent(Qt.resolvedUrl("setup-check.ps1").toString().replace("file:///", ""))]
+        format: "json"
+        timeout: 15000
+    }
+    readonly property string engine: check.data?.wallpaperEngine || ""
+
     // metric or imperial
     property string units: "metric"
     // auto (as Windows shows the time), 24h or 12h
@@ -35,7 +44,8 @@ QtObject {
     property string wallpaperFolder: ""
     // How the wallpaper picker shows them: "slices" (a carousel), "grid", "wall" or "hex" (a honeycomb)
     property string wallpaperLayout: "slices"
-    // The transition YASB plays before it sets a picture: circle, circle_top, diamond, split, zoom, hyperspeed, sweep or ""
+    // The transition YASB plays before it sets a picture: circle, circle_top, diamond, split, zoom, hyperspeed,
+    // sweep, drops, dive, transform or ""
     property string wallpaperTransition: "circle"
     // The Material You scheme and dark or light mode matugen draws the wallpaper's colours with
     property string scheme: "scheme-smart"
@@ -49,10 +59,13 @@ QtObject {
     property bool hideEmptyWorkspaces: false
     // Windows' virtual desktops as the workspaces while no window manager runs
     property bool virtualDesktops: true
+    property bool mediaWidget: false
     // The pinned apps in order, each { id: the app's id in Windows, icon: an image's URL, "" for the app's own }
     property var favorites: []
     // How long a notification card stays on the right edge, in milliseconds; 0 shows none
     property int toastTimeout: 6000
+    // What the bar's Logitech item shows: icon (the device's kind) or percent (the lowest battery)
+    property string logitechDisplay: "percent"
 
     // The newest version whose guide or notes were seen, and the guide's page to open after YASB restarted
     property int seenVersion: 0
@@ -75,11 +88,11 @@ QtObject {
         // Colours & wallpaper
         "schemeMode", "scheme", "wallpaperSource", "wallpaperFolder", "wallpaperLayout", "wallpaperTransition",
         // Apps & taskbar
-        "appBarFavorites", "appBarOpen", "hideTaskbar", "favorites",
+        "appBarFavorites", "appBarOpen", "mediaWidget", "hideTaskbar", "favorites",
         // Workspaces
         "workspaceIcons", "hideEmptyWorkspaces", "virtualDesktops",
         // General
-        "toastTimeout", "recorder", "obsPassword",
+        "toastTimeout", "logitechDisplay", "recorder", "obsPassword",
         // Shortcuts
         "wallpapersHotkey", "sessionHotkey", "dashboardHotkey",
         // Remembered, not picked in the guide
@@ -88,6 +101,17 @@ QtObject {
 
     readonly property bool use24Hour: clock === "auto" ? Qt.locale().timeFormat(Locale.ShortFormat).indexOf("H") >= 0
         : clock === "24h"
+
+    function fullscreen(screenName: string): bool {
+        // YASB lowers a fullscreen bar without changing its QML visibility.
+        const origin = FileStore.read(dataFolder.file("fullscreen.txt")).trim()
+        if (!origin) return false
+        for (const screen of Qt.application.screens) {
+            if (screen.name === screenName)
+                return origin === screen.virtualX + "," + screen.virtualY
+        }
+        return false
+    }
 
     function set(key: string, value: var) {
         this[key] = value
@@ -113,6 +137,7 @@ QtObject {
     }
 
     Component.onCompleted: {
+        check.run()
         const oldScheme = !FileStore.exists(oldSchemeFile) ? [] : FileStore.read(oldSchemeFile).trim().split(/\s+/)
         const moving = FileStore.exists(oldFile) || FileStore.exists(oldSettingsFile) || FileStore.exists(oldPinFile)
             || oldScheme.length === 2

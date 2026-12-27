@@ -1,5 +1,17 @@
 [
   {
+    "version": 7,
+    "date": "2026-12-27",
+    "changes": [
+      "See the lowest online Logitech battery on the bar, or choose a device icon in General. The clock now manages alarms and timers.",
+      "Utilities adds paged quick settings, Energy Saver, the Recycle Bin and battery history on supported devices.",
+      "Enable the optional vinyl player and radial audio visualizer in Apps & taskbar. It shares playback with the dashboard and desktop.",
+      "Performance uses native GPU, CPU clock and disk readings, retaining physical disks, Windows health and supplemental SMART alerts.",
+      "Try Drops, Dive and Transform on one screen or all. Wallpaper Engine previews drive colours without requiring wallpaper override.",
+      "Automatic panels avoid the fullscreen display. Reloading YASB keeps the taskbar hidden when configured."
+    ]
+  },
+  {
     "version": 6,
     "date": "2026-12-26",
     "changes": [

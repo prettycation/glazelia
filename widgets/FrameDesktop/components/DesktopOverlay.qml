@@ -56,7 +56,7 @@ Window {
     readonly property bool lyricsActive: visible && showLyrics
     function updateDemand() {
         MediaStore.demand(serviceKey, true, visible, showLyrics)
-        MonitorStore.demand(serviceKey, true, metersActive)
+        MonitorStore.demand(serviceKey, true, metersActive, false)
     }
     onVisibleChanged: {
         updateDemand()

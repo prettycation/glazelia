@@ -26,6 +26,11 @@ ColumnLayout {
         description: qsTr("The open apps that aren't favourites, after them. Off shows only the favourites.")
         key: "appBarOpen"
     }
+    Setting {
+        title: qsTr("Media widget")
+        description: qsTr("Shows the current track on the bar, with a vinyl player and audio visualizer on hover.")
+        key: "mediaWidget"
+    }
     // The frame takes the taskbar's place
     Setting {
         title: qsTr("Windows' taskbar")

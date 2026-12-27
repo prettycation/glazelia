@@ -11,9 +11,11 @@ QtObject {
     readonly property bool desktopActive: Object.values(consumers).some(c => c.desktop && c.visible)
     readonly property bool dashboardActive: Object.values(consumers).some(c => !c.desktop && c.visible)
 
-    function demand(key: string, desktop: bool, visible: bool) {
+    readonly property bool performanceActive: Object.values(consumers).some(c => c.performance && c.visible)
+
+    function demand(key: string, desktop: bool, visible: bool, performance: bool) {
         const next = Object.assign({}, consumers)
-        next[key] = { desktop, visible }
+        next[key] = { desktop, visible, performance }
         consumers = next
     }
     function release(key: string) {
@@ -33,6 +35,21 @@ QtObject {
                 updateInterval: store.dashboardActive ? 2000 : 4000
             }
         }
+    }
+    // Native samples are per volume. Only query the slower Windows disk mapping and
+    // health once a minute, and only while at least one performance page is open.
+    readonly property Loader disk: Loader {
+        active: store.performanceActive
+        sourceComponent: DiskMonitor {}
+    }
+    readonly property Process topology: Process {
+        command: [(Environment.value("SystemRoot") || "C:/Windows") + "/System32/WindowsPowerShell/v1.0/powershell.exe",
+            "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File",
+            decodeURIComponent(Qt.resolvedUrl("../FrameDashboard/drives.ps1").toString().replace("file:///", ""))]
+        format: "json"
+        interval: 60000
+        timeout: 20000
+        active: store.performanceActive
     }
     readonly property Loader network: Loader {
         active: store.dashboardActive
