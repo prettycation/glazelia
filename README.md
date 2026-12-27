@@ -27,14 +27,17 @@ Glazelia is an independently maintained GlazeWM-first derivative of [yasbelestia
 - 📌 **App bar** – your favourite apps, then the other open ones, one icon per app with a dot for its windows, under
   the workspaces; right-click one, or the active window, for its details.
 - 🪟 **Active window** – icon and title, with a live thumbnail on hover.
-- 🔊 **Status pill** – sound and microphone, network, Bluetooth (hidden without an adapter), battery and
-  notifications, each with its own panel.
+- 🔊 **Status pill** – sound and microphone, network, Bluetooth (hidden without an adapter), battery, Logitech devices
+  and notifications. The bar shows the lowest known charge among online Logitech devices. Choose **General → Logitech devices** for an icon instead.
+- **Media widget** – enable **Apps & taskbar → Media widget** to show the current track. Hover for a vinyl cover,
+  playback controls and a radial visualizer. It shares the player and timeline with Dashboard and Desktop.
 - 📊 **Dashboard** – hover the top edge for an overview, media with synced lyrics ([lrclib](https://lrclib.net)),
   performance graphs with your disks' space and health, and the weather.
 - **Desktop overlay** – a clock, system meters, an audio-reactive circle of fifths, and animated lyrics on the main screen.
 - 🎛️ **Right edge** – notification toasts, a volume/brightness OSD, a session menu and a utilities panel with a control
-  centre like Windows' quick settings (tiles and the battery), updates (WinGet, Scoop and the theme, with a scrollable list),
-  power mode and a Pomodoro timer.
+  centre with 4 × 2 pages, Energy Saver, the Recycle Bin, battery history and updates (WinGet, Scoop and the theme, with a scrollable list),
+  power mode and a Pomodoro timer. Scroll, drag or use the dots to switch tile pages.
+- **Alarms and timers** – open the clock and select the alarm button to manage YASB alarms and countdowns.
 - 📅 **Agenda** – the clock's calendar keeps your events, with times, repeats, reminders and colours, shows Google's or
   any calendar from its iCal link, imports and exports `.ics` files, and puts a dot on the clock before an event.
 - 📝 **Notes and tasks** – hover the top edge's right end: quick notes to pin or edit in place, and tasks to tick
@@ -52,7 +55,7 @@ Glazelia is an independently maintained GlazeWM-first derivative of [yasbelestia
 
 ## 📦 Requirements
 
-- YASB 3.0 (the QML rewrite, alpha)
+- The latest [YASB 3.0 dev build](https://github.com/amnweb/yasb/releases/tag/dev) with DiskMonitor, LogitechMonitor and AlarmClock
 - GlazeWM for tiling and workspaces (optional Windows virtual desktop fallback when disconnected)
 - Fonts: [Rubik](https://fonts.google.com/specimen/Rubik) and [Material Symbols Rounded](https://fonts.google.com/icons),
   downloaded from Google's repositories and installed in Windows for your user on the first start, without
@@ -103,7 +106,8 @@ If Python is absent or below 3.10, the WASAPI analyser and LX cache helper stay 
 
 The official YASB 3 QML API currently exposes display bands rather than raw PCM or pitch-class/onset features. The original fifths analysis is retained until an upstream native interface can provide equivalent features without changing the visualization.
 
-If you installed the initial independent snapshot already labelled version 6, reinstall once with `yasbc addons install https://github.com/prettycation/glazelia` after the desktop integration lands. The release is still version 6.
+Version 7 upgrades version 6 and its patch revisions through **Utilities → Updates**. Update YASB first.
+If you keep a custom `config.yaml`, add `FrameMedia` before `FrameSystray` in the left bar's `widgets.right` list to use the optional player.
 
 ### Package updates
 
@@ -173,7 +177,18 @@ renames and Delete (twice) moves your own picture files to the Recycle Bin. The 
 work only), with filters for category, sorting, ratio and smallest size under the tune button; a picture you set or save
 goes to a `Wallhaven` folder in the wallpaper folder.
 
+Choose Drops, Dive or Transform along with the previous transitions for one display or all displays.
+Glazelia looks for Wallpaper Engine in the running process and Steam libraries. Set `WALLPAPER_ENGINE_HOME`
+to the folder containing `wallpaper64.exe` to override detection. Leave **Override wallpaper** off to avoid flicker.
+Switching from Engine to a picture through the picker closes Engine on all displays to prevent grey backgrounds.
+The picker starts it again when you select an Engine wallpaper.
+
 ## 🌡️ Sensors
+
+YASB supplies CPU frequency, GPU metrics including fan speed where available, and disk activity, space,
+temperature, life, bytes written and power-on hours. While Performance is visible, one shared Windows storage
+query per minute adds physical disk numbers, size and Windows health, including drives without letters.
+Disks of the same model stay separate. Without a mapping, each native volume is shown separately.
 
 Windows only gives the processor's sensors to administrators. With [PawnIO](https://pawnio.eu) installed
 (`winget install namazso.PawnIO`), the guide's extras, or
@@ -184,15 +199,16 @@ Windows only gives the processor's sensors to administrators. With [PawnIO](http
 
 ask for administrator rights once, download [LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor)'s
 library (a pinned release, checked by its SHA256), copy it and the script to `%ProgramFiles%\yasbelestia` and register
-a startup task that runs the script as SYSTEM. It writes the temperature, clock, voltage and power of the CPU (Intel or
-AMD), the GPU (NVIDIA, AMD or Intel) and each disk's temperature and wear to `sensors.json` there for the dashboard, every two seconds; it opens no port.
-`-Uninstall` removes both. Without it the dashboard shows what YASB reads: the CPU's clock, the GPU's temperature
-and power, and an NVIDIA card's clock.
+a startup task that runs the script as SYSTEM. It writes CPU temperature, voltage and power plus supplemental SMART readings
+to `sensors.json` every two seconds while the dashboard requests them. Spare-area and temperature alerts remain
+available, and missing native disk readings fall back to this file. Version 6 sensor files remain readable. Run
+`-Install` again to refresh an existing task for physical disk IDs and remove its old GPU polling.
+`-Uninstall` removes the task and its files.
 
 ## 🎨 Colours
 
-[FrameWallpaperSync](widgets/FrameWallpaperSync/FrameWallpaperSync.qml) watches Windows' wallpaper (Wallpaper Engine
-sets it to a picture of what it shows) and runs [matugen/apply.ps1](matugen/apply.ps1):
+[FrameWallpaperSync](widgets/FrameWallpaperSync/FrameWallpaperSync.qml) watches Windows' wallpaper or the active
+Wallpaper Engine project's preview on the primary screen and runs [matugen/apply.ps1](matugen/apply.ps1):
 
 | Template | Writes |
 |---|---|
