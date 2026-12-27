@@ -218,16 +218,69 @@ function Test-WingetOwner($Inventory, [string]$Id, [string]$Version, [string]$Na
     return $true
 }
 
+function Resolve-ElevationExecutable {
+    # Resolve only actual executables. Scoop may expose an extensionless sudo shim
+    # which Windows tries to open as a document rather than execute.
+    $gsudo = Get-Command gsudo.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($gsudo) { return $gsudo.Source }
+    # The bar may have inherited PATH before gsudo was installed.
+    foreach ($scope in @(Scoop-Roots (New-ScoopDiagnostics))) {
+        $candidate = Join-Path $scope.root 'shims/gsudo.exe'
+        if (Test-Path -LiteralPath $candidate -PathType Leaf) { return $candidate }
+    }
+    $sudo = Get-Command sudo.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($sudo) { return $sudo.Source }
+}
+
+function Invoke-ElevatedScoop($Executable, [string[]]$Arguments) {
+    # Scoop itself is normally a PowerShell shim. Explicitly start PowerShell
+    # through the elevation executable rather than ask Windows to open a shim.
+    $quoted = @($Arguments | ForEach-Object { "'" + $_.Replace("'", "''") + "'" })
+    $command = '& scoop ' + ($quoted -join ' ') + '; exit $LASTEXITCODE'
+    $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command))
+    $shell = Join-Path $env:SystemRoot 'System32/WindowsPowerShell/v1.0/powershell.exe'
+    & $Executable $shell -NoProfile -ExecutionPolicy Bypass -EncodedCommand $encoded
+}
+
 function Invoke-ScoopUpdate($App) {
     $arguments = @('update', $App.id)
     if ($App.global) { $arguments += '--global' }
     if ($App.admin) {
-        if (!(Get-Command sudo -ErrorAction SilentlyContinue)) {
-            Write-Warning 'sudo is unavailable; administrator update skipped.'
+        $elevation = Resolve-ElevationExecutable
+        if (!$elevation) {
+            Write-Warning 'Neither gsudo.exe nor sudo.exe was found; administrator update skipped.'
+            $global:LASTEXITCODE = 1
             return
         }
-        & sudo scoop @arguments
+        Invoke-ElevatedScoop $elevation $arguments
     } else { & scoop @arguments }
+}
+
+function Get-ThemeRevision($Manifest) {
+    if ($null -eq $Manifest.revision) { return 0 }
+    if (($Manifest.revision -isnot [int] -and $Manifest.revision -isnot [long]) -or $Manifest.revision -lt 0) {
+        throw 'Invalid theme revision'
+    }
+    return $Manifest.revision
+}
+
+function Get-ThemeUpdate($Local, $Remote) {
+    if (!$Local -or $Local.id -ne 'prettycation.glazelia' -or $Local.type -ne 'config' -or
+        !$Remote -or $Remote.id -ne 'prettycation.glazelia' -or $Remote.type -ne 'config' -or
+        ($Local.version -isnot [int] -and $Local.version -isnot [long]) -or
+        ($Remote.version -isnot [int] -and $Remote.version -isnot [long])) {
+        throw 'Invalid Glazelia manifest'
+    }
+    $localRevision = Get-ThemeRevision $Local
+    $remoteRevision = Get-ThemeRevision $Remote
+    @{
+        available = ($Remote.version -gt $Local.version -or
+            ($Remote.version -eq $Local.version -and $remoteRevision -gt $localRevision))
+        version = $Remote.version
+        revision = $remoteRevision
+        localVersion = $Local.version
+        localRevision = $localRevision
+    }
 }
 
 switch ($Mode) {
@@ -235,8 +288,8 @@ switch ($Mode) {
     'Theme' {
         $local = Read-Json (Join-Path $PSScriptRoot '../../manifest.json')
         $remote = Invoke-RestMethod 'https://raw.githubusercontent.com/prettycation/glazelia/HEAD/manifest.json' -TimeoutSec 30
-        @{ available = ($remote.id -eq 'prettycation.glazelia' -and $remote.type -eq 'config' -and
-            ($remote.version -is [int] -or $remote.version -is [long]) -and $remote.version -gt $local.version); version = $remote.version } | ConvertTo-Json -Compress
+        if ($remote -is [string]) { $remote = ConvertFrom-Json -InputObject $remote -ErrorAction Stop }
+        Get-ThemeUpdate $local $remote | ConvertTo-Json -Compress
     }
     'Install' {
         # Only validated ids, versions and names from the UI are passed as a base64 JSON argument.
