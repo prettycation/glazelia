@@ -299,27 +299,46 @@ switch ($Mode) {
         exit $p.ExitCode
     }
     'Terminal' {
-        $selection = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($Packages)) | ConvertFrom-Json
-        $inventory = Get-Inventory
+        $exitCode = 0
         try {
+            $selection = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($Packages)) | ConvertFrom-Json
+            if (!$selection) { throw 'No packages selected for update.' }
+            $inventory = Get-Inventory
             foreach ($package in @($selection)) {
                 if ($package.id -notmatch '^[A-Za-z0-9][A-Za-z0-9._+-]*$') { throw 'Invalid package id' }
                 Write-Host ">> Updating $($package.id)" -ForegroundColor Cyan
+                $global:LASTEXITCODE = 0
                 if ($package.source -eq 'scoop') {
                     $matches = @($inventory.scoop | Where-Object id -eq $package.id)
                     if ($matches.Count -ne 1 -or !$matches[0].known) {
-                        Write-Warning 'Cannot unambiguously resolve the current bucket manifest; skipped.'
+                        Write-Host 'Cannot unambiguously resolve the current bucket manifest; update skipped.' -ForegroundColor Red
+                        $exitCode = 1
                         continue
                     }
                     $app = $matches[0]
-                    if ($app.held) { Write-Warning "Scoop app is held; skipped."; continue }
+                    if ($app.held) {
+                        Write-Host 'Scoop app is held; update skipped.' -ForegroundColor Red
+                        $exitCode = 1
+                        continue
+                    }
                     Invoke-ScoopUpdate $app
-                    if ($LASTEXITCODE -ne 0) { Write-Warning "Scoop returned $LASTEXITCODE" }
                 } elseif ($package.source -eq 'winget' -and (Test-WingetOwner $inventory $package.id $package.installedVersion $package.name)) {
                     & winget upgrade --id $package.id --exact --accept-source-agreements --accept-package-agreements --disable-interactivity
-                    if ($LASTEXITCODE -ne 0) { Write-Warning "WinGet returned $LASTEXITCODE" }
-                } else { Write-Warning 'No confirmed ownership; skipped.' }
+                } else {
+                    Write-Host 'No confirmed package ownership; update skipped.' -ForegroundColor Red
+                    $exitCode = 1
+                    continue
+                }
+                if ($LASTEXITCODE -ne 0) {
+                    Write-Host "$($package.source) returned exit code $LASTEXITCODE for $($package.id)." -ForegroundColor Red
+                    $exitCode = 1
+                }
             }
-        } finally { Read-Host 'Done. Press Enter to close' | Out-Null }
+        } catch {
+            $exitCode = 1
+            Write-Host ($_ | Out-String).Trim() -ForegroundColor Red
+        }
+        Read-Host 'Press Enter to close' | Out-Null
+        exit $exitCode
     }
 }
