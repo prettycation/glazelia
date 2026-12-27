@@ -67,15 +67,57 @@ Assert (-not (Test-WingetOwner $inventory 'Vendor.HeldApp' '1' 'Held App')) 'hel
 Assert (-not (Test-WingetOwner $inventory 'Vendor.DifferentIdentifier' '1' 'Example Alias')) 'shortcut alias dedup'
 $inventory.trackingError = 'unreadable'
 Assert (-not (Test-WingetOwner $inventory 'Vendor.WingetOnly' '2' 'WinGet Only')) 'fail closed if tracking schema unavailable'
+# Resolve real Windows executables, not a file named sudo or a PowerShell alias.
+$elevationFixture = Join-Path $fixture 'elevation'
+New-Item -ItemType Directory -Force $elevationFixture | Out-Null
+$oldPath = $env:PATH
+$env:PATH = $elevationFixture
+try {
+    Set-Content (Join-Path $elevationFixture 'sudo') 'not an executable'
+    Copy-Item "$env:SystemRoot\System32\where.exe" (Join-Path $elevationFixture 'sudo.exe')
+    Copy-Item "$env:SystemRoot\System32\where.exe" (Join-Path $elevationFixture 'gsudo.exe')
+    Assert ((Resolve-ElevationExecutable) -eq (Join-Path $elevationFixture 'gsudo.exe')) 'prefer actual gsudo.exe over sudo.exe and bare shim'
+    Remove-Item (Join-Path $elevationFixture 'gsudo.exe')
+    Assert ((Resolve-ElevationExecutable) -eq (Join-Path $elevationFixture 'sudo.exe')) 'fallback to actual sudo.exe'
+    Remove-Item (Join-Path $elevationFixture 'sudo.exe')
+    Assert (!(Resolve-ElevationExecutable)) 'extensionless sudo is never launched'
+    $shimDir = Join-Path $env:SCOOP 'shims'
+    New-Item -ItemType Directory -Force $shimDir | Out-Null
+    Copy-Item "$env:SystemRoot\System32\where.exe" (Join-Path $shimDir 'gsudo.exe')
+    Assert ((Resolve-ElevationExecutable) -eq (Join-Path $shimDir 'gsudo.exe')) 'find gsudo in Scoop shims with stale PATH'
+    Remove-Item (Join-Path $shimDir 'gsudo.exe')
+} finally { $env:PATH = $oldPath }
+
 # Capture the commands without running installers or accepting UAC in a headless session.
-function sudo { $script:invocations += "sudo $args" }
+$originalResolver = ${function:Resolve-ElevationExecutable}
+$originalElevated = ${function:Invoke-ElevatedScoop}
+function Resolve-ElevationExecutable { 'gsudo.exe' }
+function Invoke-ElevatedScoop($Executable, $Arguments) { $script:invocations += "$Executable $Arguments" }
 function scoop { $script:invocations += "scoop $args" }
 $script:invocations = @()
 foreach ($id in 'ordinary','publisher.adminapp','oldadmin','nonportable','globalapp') {
     Invoke-ScoopUpdate ($apps | Where-Object id -eq $id)
 }
-Assert (($invocations -join ';') -eq 'scoop update ordinary;sudo scoop update publisher.adminapp;sudo scoop update oldadmin;sudo scoop update nonportable;sudo scoop update globalapp --global') 'per-package sudo dispatch'
-Remove-Item Function:sudo, Function:scoop
+Assert (($invocations -join ';') -eq 'scoop update ordinary;gsudo.exe update publisher.adminapp;gsudo.exe update oldadmin;gsudo.exe update nonportable;gsudo.exe update globalapp --global') 'per-package gsudo dispatch'
+Set-Item Function:Resolve-ElevationExecutable $originalResolver
+Set-Item Function:Invoke-ElevatedScoop $originalElevated
+Remove-Item Function:scoop
+
+# Theme release and patch revision are compared independently; an old manifest has revision zero.
+function New-ThemeManifest($Version, $Revision) {
+    $m = @{ id='prettycation.glazelia'; type='config'; version=$Version }
+    if ($null -ne $Revision) { $m.revision = $Revision }
+    $m
+}
+Assert ((Get-ThemeUpdate (New-ThemeManifest 6 $null) (New-ThemeManifest 6 1)).available) 'same-version patch detected for legacy manifest'
+Assert (!(Get-ThemeUpdate (New-ThemeManifest 6 1) (New-ThemeManifest 6 1)).available) 'same revision is current'
+Assert ((Get-ThemeUpdate (New-ThemeManifest 6 9) (New-ThemeManifest 7 0)).available) 'new major theme version supersedes revision'
+Assert (!(Get-ThemeUpdate (New-ThemeManifest 7 0) (New-ThemeManifest 6 9)).available) 'older release never downgrades newer version'
+$foreign = New-ThemeManifest 100 1
+$foreign.id = 'ashbornxs.yasbelestia'
+$rejected = $false
+try { Get-ThemeUpdate (New-ThemeManifest 6 0) $foreign | Out-Null } catch { $rejected = $true }
+Assert $rejected 'foreign upstream manifest rejected'
 # Reproduce a legacy Windows PowerShell parser failure with actual UTF-8 JSONC.
 $utf8 = [System.Text.UTF8Encoding]::new($false)
 $configDir = Join-Path $env:XDG_CONFIG_HOME 'scoop'
