@@ -719,7 +719,7 @@ Item {
                                 visible: utilities.themeUpdate
                                 glyph: "palette"
                                 name: "Glazelia"
-                                detail: qsTr("Replaces the config folder after a backup; YASB restarts")
+                                detail: `v${themeCheck.data?.localVersion ?? ""} r${themeCheck.data?.localRevision ?? 0} → v${themeCheck.data?.version ?? ""} r${themeCheck.data?.revision ?? 0} · ` + qsTr("Backs up config and restarts YASB")
                                 action: qsTr("Update")
                                 onInstall: themeUpdater.start()
                             }
