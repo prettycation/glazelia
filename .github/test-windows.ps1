@@ -67,6 +67,13 @@ public static class BarCheck {
 }
 '@
 try {
+    node "$PSScriptRoot/test-disks.cjs"
+    if ($LASTEXITCODE) { throw 'Disk merge tests failed' }
+    foreach ($script in Get-ChildItem widgets -Filter '*.ps1' -Recurse) {
+        $errors = $null
+        [void][Management.Automation.Language.Parser]::ParseFile($script.FullName, [ref]$null, [ref]$errors)
+        if ($errors) { throw "$($script.Name) $errors" }
+    }
     Install-ReleaseMsi 'amnweb/yasb' 'dev' 'yasb-dev-x64.msi'
     Install-ReleaseMsi 'glzr-io/glazewm' 'v3.10.1' 'standalone-glazewm-v3.10.1-x64.msi'
     $yasb = Join-Path $env:ProgramFiles 'YASB\yasb.exe'
@@ -239,6 +246,24 @@ window_rules:
     $statusPath = Join-Path $env:YASB_CONFIG_HOME 'widgets\FrameStatus\FrameStatus.qml'
     $statusQml = Get-Content $statusPath -Raw
     $statusProbe = @'
+    // Keep the real native monitor and test the status calculation with synthetic device rows.
+    Timer {
+        running: true
+        interval: 1500
+        onTriggered: {
+            const devices = [
+                {kind: "mouse", online: true, percent: 78, level: "good", charging: true},
+                {kind: "keyboard", online: false, percent: 1, level: "critical"},
+                {kind: "headset", online: true, percent: 12, level: "low"},
+                {kind: "mouse", online: true, percent: -1}
+            ]
+            const summary = statusIcons.summarizeLogitech(devices)
+            FileStore.write("logitech-smoke.json", JSON.stringify({
+                nativeReady: logitech.devices.count >= 0, defaultPercent: ThemeSettings.logitechDisplay === "percent",
+                lowest: summary.lowest, state: summary.worst
+            }))
+        }
+    }
     property Window stackingFixture: Window {
         title: "Glazelia CI stacking fixture"
         flags: Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.WindowDoesNotAcceptFocus
@@ -310,7 +335,10 @@ window_rules:
                 drawer.open(true)
                 phase = 1
             } else if (phase === 1 && drawer.visible && wifi.watching && count === 2) {
-                FileStore.write("wifi-utilities-open.json", JSON.stringify({shared: wifi === WifiStore.wifi, watching: wifi.watching}))
+                FileStore.write("wifi-utilities-open.json", JSON.stringify({
+                    shared: wifi === WifiStore.wifi, watching: wifi.watching,
+                    tiles: tilePages.perPage, recycleBin: !!bin.item
+                }))
                 phase = 2
             } else if (phase === 2 && FileStore.exists("wifi-utilities-close") && count === 1) {
                 drawer.close()
@@ -415,13 +443,17 @@ window_rules:
                 dashboard.open(true)
                 phase = 1
             } else if (phase === 1 && panel.visible && MonitorStore.dashboardActive
+                       && MonitorStore.performanceActive && dashboard.nativeDrives.some(d => d.letter === "C" && d.total > 0)
+                       && dashboard.drives?.disks?.length > 0
                        && MonitorStore.cpu.updateInterval === 1000 && MonitorStore.gpu.updateInterval === 2000) {
                 const shared = monitors.item?.cpu === originalCpu && monitors.item?.gpu === originalGpu
                     && dashboard.player === MediaStore.player
-                FileStore.write("dashboard-shared.json", JSON.stringify({ shared, active: true }))
+                FileStore.write("dashboard-shared.json", JSON.stringify({ shared, active: true,
+                    volumes: dashboard.nativeDrives.length, disks: dashboard.drives.disks.length }))
                 dashboard.close()
                 phase = 2
             } else if (phase === 2 && !panel.visible && !MonitorStore.dashboardActive
+                       && !MonitorStore.performanceActive && !MonitorStore.disk.item && !MonitorStore.topology.active
                        && MonitorStore.cpu.updateInterval === 2000 && MonitorStore.gpu.updateInterval === 4000) {
                 FileStore.write("dashboard-restored.json", JSON.stringify({
                     shared: MonitorStore.cpu === originalCpu && MonitorStore.gpu === originalGpu,
@@ -434,6 +466,40 @@ window_rules:
 '@
         $dashboardQml.Insert($dashboardQml.LastIndexOf('}'), "`n$dashboardProbe`n") | Set-Content $dashboardPath -Encoding utf8
     }
+    # Exercise the native timer service and load the optional vinyl popout, even on a VM without a media session.
+    $clockPath = Join-Path $env:YASB_CONFIG_HOME 'widgets\FrameClock\FrameClock.qml'
+    $clockQml = Get-Content $clockPath -Raw
+    $clockProbe = @'
+    Timer {
+        interval: 1500
+        running: true
+        onTriggered: {
+            const find = () => alarmClock.timers.find(t => t.name === "Glazelia CI")
+            alarmClock.runTimer(600, "Glazelia CI")
+            const timer = find()
+            if (!timer) return
+            alarmClock.pauseTimer(timer.id)
+            const paused = clock.timeLeft(find()) > 0 && find().endsAt === 0
+            alarmClock.resumeTimer(timer.id)
+            const resumed = find().endsAt > 0
+            alarmClock.cancelTimer(timer.id)
+            FileStore.write("clock-smoke.json", JSON.stringify({ paused, resumed, cancelled: !find() }))
+        }
+    }
+'@
+    $clockQml.Insert($clockQml.LastIndexOf('}'), "`n$clockProbe`n") | Set-Content $clockPath -Encoding utf8
+    $mediaPath = Join-Path $env:YASB_CONFIG_HOME 'widgets\FrameMedia\FrameMedia.qml'
+    $mediaQml = Get-Content $mediaPath -Raw
+    $mediaProbe = @'
+    Loader {
+        sourceComponent: root.popout
+        onLoaded: FileStore.write("media-smoke.json", JSON.stringify({
+            shared: root.player === MediaStore.player, loaded: !!item, defaultOff: !ThemeSettings.mediaWidget
+        }))
+    }
+'@
+    $mediaQml.Insert($mediaQml.LastIndexOf('}'), "`n$mediaProbe`n") | Set-Content $mediaPath -Encoding utf8
+
     # Start the actual window manager, ensure its IPC endpoint answers, then run YASB.
     & $wmcli start --config $wmConfig
     if ($LASTEXITCODE -ne 0) { throw "GlazeWM start failed" }
@@ -473,6 +539,18 @@ window_rules:
     Read-Probe | ConvertTo-Json -Depth 12 | Tee-Object -FilePath "$evidence\reconnected.json"
     Wait-For 'control panel starts GlazeWM again' { (Get-Content "$env:YASB_CONFIG_HOME\control-smoke.json" -Raw | ConvertFrom-Json).phase -eq 8 } 60
     Copy-Item "$env:YASB_CONFIG_HOME\control-smoke.json" "$evidence\control-reconnected.json"
+    Wait-For 'native timer pause, resume and cancellation' {
+        $p = Get-Content "$env:YASB_CONFIG_HOME\clock-smoke.json" -Raw | ConvertFrom-Json
+        $p.paused -and $p.resumed -and $p.cancelled
+    } 20
+    Wait-For 'media popout loads with the shared player and defaults off' {
+        $p = Get-Content "$env:YASB_CONFIG_HOME\media-smoke.json" -Raw | ConvertFrom-Json
+        $p.loaded -and $p.shared -and $p.defaultOff
+    } 20
+    Wait-For 'Logitech service loads and sample devices select the lowest known online charge' {
+        $p = Get-Content "$env:YASB_CONFIG_HOME\logitech-smoke.json" -Raw | ConvertFrom-Json
+        $p.nativeReady -and $p.defaultPercent -and $p.lowest -eq 12 -and $p.state -eq 'low'
+    } 20
     Wait-For 'update panel loads, disables Windows Update, and preserves the data namespace' {
         $p = Get-Content "$env:YASB_CONFIG_HOME\updates-smoke.json" -Raw | ConvertFrom-Json
         $p.windowsDisabled -and $p.inventoryReady -and !$p.inventoryError -and
@@ -486,9 +564,9 @@ window_rules:
                 $p.sharedMemory -and $p.desktopDemand -and $p.parser
         } 90
         New-Item "$env:YASB_CONFIG_HOME\desktop-dashboard-start" -ItemType File | Out-Null
-        Wait-For 'Dashboard uses the same monitor instances at active refresh intervals' {
+        Wait-For 'Dashboard shares monitors, reads native C drive and enumerates physical disks' {
             $p = Get-Content "$env:YASB_CONFIG_HOME\dashboard-shared.json" -Raw | ConvertFrom-Json
-            $p.shared -and $p.active
+            $p.shared -and $p.active -and $p.volumes -gt 0 -and $p.disks -gt 0
         } 45
         Wait-For 'Desktop monitor instances survive Dashboard closure with restored intervals' {
             $p = Get-Content "$env:YASB_CONFIG_HOME\dashboard-restored.json" -Raw | ConvertFrom-Json
@@ -506,7 +584,7 @@ window_rules:
     New-Item "$env:YASB_CONFIG_HOME\wifi-utilities-start" -ItemType File | Out-Null
     Wait-For 'both panels use the same Wi-Fi instance concurrently' {
         $p = Get-Content "$env:YASB_CONFIG_HOME\wifi-utilities-open.json" -Raw | ConvertFrom-Json
-        $p.shared -and $p.watching
+        $p.shared -and $p.watching -and $p.tiles -eq 8 -and $p.recycleBin
     } 45
     New-Item "$env:YASB_CONFIG_HOME\wifi-status-close" -ItemType File | Out-Null
     Wait-For 'closing status keeps Wi-Fi monitoring active for utilities' {
@@ -545,12 +623,12 @@ window_rules:
     if ($log -match 'Some widgets have errors|could not load.*using the built-in bar|uses the default theme, its theme could not load|Error loading config|Traceback \(most recent call last\)') {
         throw 'YASB logged a theme/widget load failure'
     }
-    $workspaceErrors = Select-String -Path "$env:YASB_CONFIG_HOME\yasb.log" -Pattern '(?:FrameGlazeWM(?:Control)?|FrameUtilities|FrameStatus|FramePowerMenu|Popout|WifiStore|WifiDemand|FrameDashboard|OverviewPage|PerformancePage|MediaPage|FrameDesktop|DesktopOverlay|MediaStore|MonitorStore|LyricsStore|RuntimeStore)\.qml.*(Error:|is not a type|Cannot assign|is not defined|Type .* unavailable)'
+    $workspaceErrors = Select-String -Path "$env:YASB_CONFIG_HOME\yasb.log" -Pattern '(?:FrameGlazeWM(?:Control)?|FrameUtilities|FrameStatus|FramePowerMenu|Popout|WifiStore|WifiDemand|FrameDashboard|OverviewPage|PerformancePage|MediaPage|FrameDesktop|DesktopOverlay|MediaStore|MonitorStore|LyricsStore|RuntimeStore|FrameMedia|FrameClock|FrameDrawer|FrameWallpaperSync|FrameWallpapers|FrameWelcome|ThemeSettings|DiskMetrics)\.(?:qml|js).*(Error:|is not a type|Cannot assign|is not defined|Type .* unavailable)'
     if ($workspaceErrors) { $workspaceErrors | Out-Host; throw 'Theme widget emitted QML errors' }
     Write-Host 'PASS: real YASB 3.0 and GlazeWM integration'
 } finally {
     Get-ChildItem $env:YASB_CONFIG_HOME -Filter 'yasb.log*' -ErrorAction SilentlyContinue | Copy-Item -Destination $evidence -Force
-    foreach ($probeFile in @("windows-smoke.json", "control-smoke.json", "updates-smoke.json", "updates-scroll.json", "desktop-smoke.json", "dashboard-shared.json", "dashboard-restored.json", "wifi-status-open.json", "wifi-utilities-open.json", "wifi-both-open.json", "wifi-status-closed.json", "wifi-all-closed.json", "avatar-smoke.json")) {
+    foreach ($probeFile in @("clock-smoke.json", "media-smoke.json", "logitech-smoke.json", "windows-smoke.json", "control-smoke.json", "updates-smoke.json", "updates-scroll.json", "desktop-smoke.json", "dashboard-shared.json", "dashboard-restored.json", "wifi-status-open.json", "wifi-utilities-open.json", "wifi-both-open.json", "wifi-status-closed.json", "wifi-all-closed.json", "avatar-smoke.json")) {
         if (Test-Path "$env:YASB_CONFIG_HOME\$probeFile") { Copy-Item "$env:YASB_CONFIG_HOME\$probeFile" $evidence -Force }
     }
     Get-ChildItem $evidence -Filter 'yasb.log*' | ForEach-Object { Get-Content $_.FullName -Tail 80 | Out-Host }
