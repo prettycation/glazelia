@@ -138,7 +138,9 @@ The settings (the colour scheme included), notes, tasks and what the theme remem
 `%LOCALAPPDATA%\YASB\data`, so updates of the theme keep them.
 
 The version is `version` in [manifest.json](manifest.json) and the notes are in [changelog.json](changelog.json): for a
-new release, raise the one and add an entry to the other.
+new release, raise the one and add an entry to the other. For fixes within the same release, increment
+`revision` in `manifest.json` instead; the Utilities panel compares both fields (missing revision means 0).
+YASB's own addon CLI only checks the release version, so use the Utilities panel or reinstall the repository for same-version fixes.
 
 ## ⌨️ Usage
 
