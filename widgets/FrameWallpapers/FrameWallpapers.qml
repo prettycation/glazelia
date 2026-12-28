@@ -9,6 +9,7 @@ import Yasb
 import Yasb.Bar
 import Yasb.Themes
 import "../FrameWelcome"
+import "../Shared"
 
 // Your wallpapers halfway down the screen under the pointer, opened with a hotkey, over the desktop. Pictures from
 // folders, or Wallpaper Engine with your picture files beside it. Four layouts, picked in the guide or in the picker: a
@@ -26,7 +27,7 @@ Item {
     required property BarBase bar
     readonly property Theme theme: bar.theme
 
-    property string hotkey: ThemeSettings.wallpapersHotkey
+    property string hotkey: WindowManagerStore.wallpapersHotkey
     // Where the wallpapers come from: "folders" (pictures), "wallpaperengine", or "auto" for Wallpaper Engine when it
     // is installed and folders otherwise; folders: the folder, none for your Pictures folder. Set in the guide
     property string source: ThemeSettings.wallpaperSource
@@ -778,7 +779,7 @@ Item {
     // matugen/apply.ps1 from a picture
     function recolour(image: string) {
         recolourer.command = ["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", themeScript,
-            "-Scheme", ThemeSettings.scheme, "-Mode", ThemeSettings.schemeMode, "-Image", image]
+            "-Scheme", ThemeSettings.scheme, "-Mode", ThemeSettings.schemeMode, ...WindowManagerStore.colourArgs, "-Image", image]
         recolourer.run()
     }
 

@@ -4,3 +4,4 @@ singleton LyricsStore 1.0 LyricsStore.qml
 singleton RuntimeStore 1.0 RuntimeStore.qml
 singleton WifiStore 1.0 WifiStore.qml
 WifiDemand 1.0 WifiDemand.qml
+singleton WindowManagerStore 1.0 WindowManagerStore.qml

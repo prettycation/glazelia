@@ -29,6 +29,7 @@ Add-Type -AssemblyName System.Drawing
 $fonts = (New-Object System.Drawing.Text.InstalledFontCollection).Families.Name
 [ordered]@{
     glazewm = (Found 'glazewm') -or (Test-Path (Join-Path $env:ProgramFiles 'glzr.io\GlazeWM\glazewm.exe'))
+    wiri = (Found "wiri.exe") -and (Found "wiri-ctl.exe")
     matugen = (Found 'matugen') -or (Test-Path (Join-Path $env:USERPROFILE '.cargo\bin\matugen.exe'))
     wallpaperEngine = Find-WallpaperEngine
     pawnio = Test-Path (Join-Path $env:ProgramFiles 'PawnIO\PawnIOLib.dll')

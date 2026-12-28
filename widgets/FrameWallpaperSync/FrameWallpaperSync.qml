@@ -2,6 +2,7 @@ import QtQuick
 import Yasb
 import Yasb.Bar
 import "../FrameWelcome"
+import "../Shared"
 
 // Keeps the theme in the wallpaper's colours, like Caelestia's dynamic scheme: wallpaper-watch.ps1 reports Windows'
 // wallpaper as soon as it changes, and this runs matugen/apply.ps1 then; for a Wallpaper Engine wallpaper on the main
@@ -121,7 +122,7 @@ Item {
         id: generate
 
         command: ["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", sync.script,
-            "-Scheme", ThemeSettings.scheme, "-Mode", ThemeSettings.schemeMode].concat(sync.image ? ["-Image", sync.image] : [])
+            "-Scheme", ThemeSettings.scheme, "-Mode", ThemeSettings.schemeMode, ...WindowManagerStore.colourArgs].concat(sync.image ? ["-Image", sync.image] : [])
         onFailed: console.warn("matugen failed:", error)
     }
 }

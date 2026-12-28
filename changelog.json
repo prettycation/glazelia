@@ -1,5 +1,13 @@
 [
   {
+    "version": 8,
+    "date": "2026-12-29",
+    "changes": [
+      "Wiri and GlazeWM share the same animated workspace pills, native window icons and automatic manager detection.",
+      "Wiri adds its own control panel actions, separate shortcuts and optional wallpaper-derived focus-ring, tab and insert-hint colours. Native window borders remain untouched."
+    ]
+  },
+  {
     "version": 7,
     "date": "2026-12-27",
     "changes": [
