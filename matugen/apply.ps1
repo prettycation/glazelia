@@ -3,7 +3,10 @@
 # scheme or mode is picked; each passes -Scheme and -Mode, which the theme's settings keep.
 # FrameWallpapers passes -Image, the picked wallpaper's preview, to recolour at once instead of waiting the ~6 s
 # Wallpaper Engine takes to update Windows' wallpaper (which then recolours again from the real picture).
-param([string]$Scheme = 'scheme-smart', [string]$Mode = 'dark', [string]$Image)
+param([string]$Scheme = 'scheme-smart', [string]$Mode = 'dark', [string]$Image, [ValidateSet("on","off")][string]$WiriMode = "off", [string]$WiriConfig)
+
+$wiriScript = Join-Path $PSScriptRoot "wiri-colours.ps1"
+if ($WiriConfig -and $WiriMode -eq "off") { & $wiriScript -ConfigPath $WiriConfig }
 
 $s = $Scheme
 $m = $Mode
@@ -24,9 +27,13 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 # tacky-borders: only its colour lines are rewritten, and it reloads the file by itself (watch_config_changes)
 $tackyConfig = Join-Path $env:USERPROFILE '.config\tacky-borders\config.yaml'
 $tackyColors = Join-Path $PSScriptRoot 'tacky-colors.txt'
-if ((Test-Path -LiteralPath $tackyConfig) -and (Test-Path -LiteralPath $tackyColors)) {
+if (Test-Path -LiteralPath $tackyColors) {
     $c = @{}
     Get-Content -LiteralPath $tackyColors | ForEach-Object { $k, $v = $_ -split '=', 2; if ($v) { $c[$k.Trim()] = $v.Trim() } }
+    if ($WiriConfig -and $WiriMode -eq "on") { & $wiriScript -ConfigPath $WiriConfig -Colours $c -Enabled }
+    if (!(Test-Path -LiteralPath $tackyConfig)) { $c = $null }
+}
+if ($c -and (Test-Path -LiteralPath $tackyConfig)) {
     $old = [IO.File]::ReadAllText($tackyConfig)
     $new = $old -replace '(?m)(^  active_color:\s*\r?\n\s*colors: )\[[^\]]*\]', "`${1}[`"$($c.active)`", `"$($c.active)`"]"
     $new = $new -replace '(?m)(^  inactive_color:\s*\r?\n\s*colors: )\[[^\]]*\]', "`${1}[`"$($c.inactive)`", `"$($c.inactive)`"]"

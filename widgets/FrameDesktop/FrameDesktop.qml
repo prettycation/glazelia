@@ -3,6 +3,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import Yasb.Bar
 import "components"
+import "../Shared"
 
 Item {
     id: widget
@@ -42,7 +43,7 @@ Item {
             showFifths: widget.settings.showFifths
             showLyrics: widget.settings.showLyrics
             fifthsPalette: widget.settings.fifthsPalette
-            visible: widget.bar.Window.window?.visible ?? false
+            visible: !WindowManagerStore.overviewOpen && (widget.bar.Window.window?.visible ?? false)
         }
     }
 }

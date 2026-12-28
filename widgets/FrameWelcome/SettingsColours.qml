@@ -3,6 +3,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Dialogs
 import QtQuick.Layouts
+import "../Shared"
 
 // The guide's Colours & wallpaper settings: the colours drawn from the wallpaper, applied as soon as
 // they're picked, and where the wallpapers come from and how the picker shows them
@@ -25,6 +26,13 @@ ColumnLayout {
     }
 
     spacing: 8
+
+    Setting {
+        title: qsTr("Wiri wallpaper colours")
+        description: qsTr("Opt in to Wiri focus-ring, tab and insert-hint colours using the optional glazelia-colours.kdl include. Does not enable native borders.")
+        key: "wiriColours"
+        onPicked: colours.guide.applyScheme(ThemeSettings.scheme, ThemeSettings.schemeMode)
+    }
 
     Setting {
         title: qsTr("Mode")
@@ -88,7 +96,7 @@ ColumnLayout {
     Setting {
         visible: ThemeSettings.wallpaperSource !== "wallpaperengine"
         title: qsTr("Wallpaper folder")
-        description: qsTr("Where the picker (%1) finds pictures.").arg(colours.guide.keyText(ThemeSettings.wallpapersHotkey))
+        description: qsTr("Where the picker (%1) finds pictures.").arg(colours.guide.keyText(WindowManagerStore.wallpapersHotkey))
 
         RowLayout {
             Layout.fillWidth: true

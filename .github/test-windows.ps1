@@ -97,7 +97,7 @@ try {
     }
     $settingsDir = Join-Path $env:LOCALAPPDATA 'YASB\data\ashbornxs.yasbelestia\FrameWelcome'
     New-Item -ItemType Directory -Force $settingsDir | Out-Null
-    @{ seenVersion = 4; hideTaskbar = $false; virtualDesktops = $true; workspaceIcons = $true } | ConvertTo-Json | Set-Content "$settingsDir\settings.json" -Encoding utf8
+    @{ seenVersion = 8; hideTaskbar = $false; virtualDesktops = $true; workspaceIcons = $true } | ConvertTo-Json | Set-Content "$settingsDir\settings.json" -Encoding utf8
     $wmConfig = Join-Path $env:RUNNER_TEMP 'glazewm-test.yaml'
     $env:GLAZEWM_CONFIG_PATH = $wmConfig
     @'
@@ -623,7 +623,7 @@ window_rules:
     if ($log -match 'Some widgets have errors|could not load.*using the built-in bar|uses the default theme, its theme could not load|Error loading config|Traceback \(most recent call last\)') {
         throw 'YASB logged a theme/widget load failure'
     }
-    $workspaceErrors = Select-String -Path "$env:YASB_CONFIG_HOME\yasb.log" -Pattern '(?:FrameGlazeWM(?:Control)?|FrameUtilities|FrameStatus|FramePowerMenu|Popout|WifiStore|WifiDemand|FrameDashboard|OverviewPage|PerformancePage|MediaPage|FrameDesktop|DesktopOverlay|MediaStore|MonitorStore|LyricsStore|RuntimeStore|FrameMedia|FrameClock|FrameDrawer|FrameWallpaperSync|FrameWallpapers|FrameWelcome|ThemeSettings|DiskMetrics)\.(?:qml|js).*(Error:|is not a type|Cannot assign|is not defined|Type .* unavailable)'
+    $workspaceErrors = Select-String -Path "$env:YASB_CONFIG_HOME\yasb.log" -Pattern '(?:FrameGlazeWM(?:Control)?|FrameUtilities|FrameStatus|FramePowerMenu|Popout|WifiStore|WifiDemand|FrameDashboard|OverviewPage|PerformancePage|MediaPage|FrameDesktop|DesktopOverlay|MediaStore|MonitorStore|LyricsStore|RuntimeStore|WindowManagerStore|WiriStore|WiriWorkspaceList|FrameMedia|FrameClock|FrameDrawer|FrameWallpaperSync|FrameWallpapers|FrameWelcome|ThemeSettings|DiskMetrics)\.(?:qml|js).*(Error:|is not a type|Cannot assign|is not defined|Type .* unavailable)'
     if ($workspaceErrors) { $workspaceErrors | Out-Host; throw 'Theme widget emitted QML errors' }
     Write-Host 'PASS: real YASB 3.0 and GlazeWM integration'
 } finally {

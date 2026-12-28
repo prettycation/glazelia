@@ -55,6 +55,8 @@ QtObject {
     // Windows' taskbar hidden for good, not only hiding itself, while YASB runs (taskbar.ps1)
     property bool hideTaskbar: false
     // The icons of the active workspace's windows in its pill, and whether empty workspaces show
+    property string windowManager: "auto"
+    property bool wiriColours: false
     property bool workspaceIcons: true
     property bool hideEmptyWorkspaces: false
     // Windows' virtual desktops as the workspaces while no window manager runs
@@ -75,11 +77,14 @@ QtObject {
     // The theme's global shortcuts, as YASB's Hotkey reads them, such as "alt+shift+u"; "" for none. The guide's
     // settings bring these defaults back
     readonly property var hotkeyDefaults: ({
-        wallpapersHotkey: "alt+b", sessionHotkey: "alt+shift+u", dashboardHotkey: ""
+        wallpapersHotkey: "alt+b", sessionHotkey: "alt+shift+u", dashboardHotkey: "",
+        wiriWallpapersHotkey: "alt+shift+b", wiriSessionHotkey: "alt+shift+p"
     })
     property string wallpapersHotkey: hotkeyDefaults.wallpapersHotkey
     property string sessionHotkey: hotkeyDefaults.sessionHotkey
     property string dashboardHotkey: hotkeyDefaults.dashboardHotkey
+    property string wiriWallpapersHotkey: hotkeyDefaults.wiriWallpapersHotkey
+    property string wiriSessionHotkey: hotkeyDefaults.wiriSessionHotkey
 
     // Saved in settings.json; grouped as the guide's settings sections show them
     readonly property list<string> keys: [
@@ -90,11 +95,11 @@ QtObject {
         // Apps & taskbar
         "appBarFavorites", "appBarOpen", "mediaWidget", "hideTaskbar", "favorites",
         // Workspaces
-        "workspaceIcons", "hideEmptyWorkspaces", "virtualDesktops",
+        "windowManager", "wiriColours", "workspaceIcons", "hideEmptyWorkspaces", "virtualDesktops",
         // General
         "toastTimeout", "logitechDisplay", "recorder", "obsPassword",
         // Shortcuts
-        "wallpapersHotkey", "sessionHotkey", "dashboardHotkey",
+        "wallpapersHotkey", "sessionHotkey", "dashboardHotkey", "wiriWallpapersHotkey", "wiriSessionHotkey",
         // Remembered, not picked in the guide
         "seenVersion", "resume", "mediaPinned"
     ]

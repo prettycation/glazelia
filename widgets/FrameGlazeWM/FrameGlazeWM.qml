@@ -6,6 +6,8 @@ import Yasb
 import Yasb.Bar
 import Yasb.Themes
 import "../FrameWelcome"
+import "../Shared"
+import "../Shared/Wiri" as Wiri
 
 // The workspaces of GlazeWM as pills instead of numbers or
 // names: the workspace the monitor shows is a long pill in the accent colour, workspaces with windows are short pills
@@ -70,10 +72,12 @@ Item {
 
     // GlazeWM's workspaces, or Windows' virtual desktops, in the same shape: index, name,
     // active, populated and icons
-    readonly property bool tiling: glazewm.connected
+    property string wiriOutputName: ""
+    readonly property bool usingWiri: WindowManagerStore.activeBackend === "wiri"
+    readonly property bool tiling: usingWiri || WindowManagerStore.activeBackend === "glazewm"
     readonly property bool connected: tiling || (virtualDesktops && desktops.desktops.length > 0)
-    readonly property var workspaces: glazewm.connected ? glazewm.workspaces.map((workspace, index) => ({ index: index,
-            name: workspace.displayName || workspace.name, id: workspace.name, active: workspace.displayed,
+    readonly property var workspaces: tiling ? (usingWiri ? wiri.workspaces : glazewm.workspaces).map((workspace, index) => ({ index: index,
+            name: workspace.displayName || workspace.name, id: usingWiri ? workspace.id : workspace.name, active: workspace.displayed,
             populated: workspace.windowCount > 0, icons: workspace.icons }))
         : desktops.desktops.map(desktop => ({ index: desktop.number - 1, name: desktop.name,
             active: desktop.number === desktops.current, populated: desktop.populated,
@@ -93,6 +97,7 @@ Item {
     // The workspace clicked or scrolled to stretches at once. The window manager reports the switch a moment later,
     // and until then the old workspace would still look active
     property int switchingTo: -1
+    property var pendingWorkspaceId: null
     readonly property int activeIndex: (workspaces.find(
         workspace => switchingTo >= 0 ? workspace.index === switchingTo : workspace.active) ?? null)?.index ?? -1
     property real scrolled: 0
@@ -107,19 +112,25 @@ Item {
     }
 
     function switchTo(index: int) {
-        if (index === activeIndex)
+        if (index === activeIndex || !workspaces[index])
             return
+        pendingWorkspaceId = workspaces[index].id ?? index
         switchingTo = index
         switchTimeout.restart()
-        if (glazewm.connected)
+        if (usingWiri)
+            wiri.activateWorkspace(workspaces[index].id)
+        else if (tiling)
             glazewm.activateWorkspace(workspaces[index].id)
         else
             desktops.switchTo(index + 1)
     }
 
+    onUsingWiriChanged: switchingTo = -1
+    onTilingChanged: switchingTo = -1
     onWorkspacesChanged: {
-        if (!connected || workspaces[switchingTo]?.active)
-            switchingTo = -1
+        if (switchingTo < 0) return
+        const target = workspaces.find(w => (w.id ?? w.index) === pendingWorkspaceId)
+        switchingTo = !connected || !target || target.active ? -1 : target.index
     }
 
     SystemPalette {
@@ -130,6 +141,20 @@ Item {
         id: glazewm
         screenName: root.bar?.screenName ?? ""
         appIcons: ({ enabledActive: root.showAppIcons, maxIcons: root.maxIcons, hideDuplicates: root.hideDuplicates })
+    }
+
+    Wiri.WiriWorkspaceList {
+        id: wiri
+        screenName: root.bar?.screenName ?? ""
+        outputName: root.wiriOutputName
+        appIcons: ({ enabledActive: root.showAppIcons, maxIcons: root.maxIcons, hideDuplicates: root.hideDuplicates })
+    }
+
+    function focusWindow(hwnd: var) {
+        if (usingWiri)
+            Wiri.WiriStore.focus(hwnd)
+        else
+            apps.focus(hwnd)
     }
 
     // Only to focus a window when its icon is clicked
@@ -266,7 +291,7 @@ Item {
                                 asynchronous: true
 
                                 TapHandler {
-                                    onTapped: apps.focus(icon.modelData.hwnd)
+                                    onTapped: root.focusWindow(icon.modelData.hwnd)
                                 }
                             }
                         }

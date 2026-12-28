@@ -9,6 +9,7 @@ import Yasb.Common
 import Yasb
 import Yasb.Bar
 import Yasb.Themes
+import "../Shared"
 
 // The welcome guide: on the first start it shows what the theme needs
 // and whether it's installed, picks the settings, colours included (kept by ThemeSettings and config.yaml), shows where
@@ -66,14 +67,14 @@ Item {
         { glyph: "partly_cloudy_day", name: qsTr("Weather & time"), detail: qsTr("Place, units, clock") },
         { glyph: "palette", name: qsTr("Colours & wallpaper"), detail: qsTr("Scheme, mode, the picker") },
         { glyph: "apps", name: qsTr("Apps & taskbar"), detail: qsTr("App bar, Windows' taskbar") },
-        { glyph: "grid_view", name: qsTr("Workspaces"), detail: qsTr("Pills, GlazeWM") },
+        { glyph: "grid_view", name: qsTr("Workspaces"), detail: qsTr("Pills, GlazeWM or Wiri") },
         { glyph: "tune", name: qsTr("General"), detail: qsTr("Screens, pop-ups, recorder") },
         { glyph: "keyboard", name: qsTr("Shortcuts"), detail: qsTr("Wallpapers, session, dashboard") }
     ]
     // The theme's shortcuts, each a setting in ThemeSettings
     readonly property var shortcuts: [
-        { key: "wallpapersHotkey", name: qsTr("Wallpapers"), detail: qsTr("Opens the wallpaper picker on the screen under the pointer.") },
-        { key: "sessionHotkey", name: qsTr("Session menu"), detail: qsTr("Lock, sign out, sleep, restart and shut down.") },
+        { key: WindowManagerStore.selected === "wiri" ? "wiriWallpapersHotkey" : "wallpapersHotkey", name: qsTr("Wallpapers"), detail: qsTr("Opens the wallpaper picker on the screen under the pointer.") },
+        { key: WindowManagerStore.selected === "wiri" ? "wiriSessionHotkey" : "sessionHotkey", name: qsTr("Session menu"), detail: qsTr("Lock, sign out, sleep, restart and shut down.") },
         { key: "dashboardHotkey", name: qsTr("Dashboard"), detail: qsTr("Opens the dashboard until the shortcut, Escape or a click elsewhere.") }
     ]
 
@@ -109,7 +110,7 @@ Item {
         qsTr("Where things are"), qsTr("Extras")]
     readonly property var notes: changelog.filter(entry => entry.version > changesSince)
     readonly property var requirements: [
-        { name: "GlazeWM", detail: qsTr("Tiling and the workspaces"), ok: checks.glazewm,
+        { name: "GlazeWM / Wiri", detail: qsTr("Tiling and the workspaces (either manager)"), ok: checks.glazewm || checks.wiri,
             fix: "winget install glzr-io.glazewm" },
         { name: "matugen", detail: qsTr("Colours from the wallpaper"), ok: checks.matugen, fix: "cargo install matugen" }
     ]
@@ -132,9 +133,9 @@ Item {
           hotkey: false },
         { key: qsTr("Right edge, bottom"), action: qsTr("Utilities: toggles, updates, power mode, Pomodoro"),
           zone: "rightBottom", image: "utilities", hotkey: false },
-        { key: welcome.keyText(ThemeSettings.wallpapersHotkey), action: qsTr("Wallpapers, on the screen under the pointer"), zone: "top", image: "wallpapers",
+        { key: welcome.keyText(WindowManagerStore.wallpapersHotkey), action: qsTr("Wallpapers, on the screen under the pointer"), zone: "top", image: "wallpapers",
           hotkey: true },
-        { key: welcome.keyText(ThemeSettings.sessionHotkey), action: qsTr("Session menu"), zone: "right", image: "session", hotkey: true },
+        { key: welcome.keyText(WindowManagerStore.sessionHotkey), action: qsTr("Session menu"), zone: "right", image: "session", hotkey: true },
         { key: qsTr("Right-click a bar"), action: qsTr("Bar menu, with this guide"), zone: "left", image: "menu",
           hotkey: false }
     ]
@@ -285,7 +286,7 @@ Item {
         ThemeSettings.set("scheme", newScheme)
         ThemeSettings.set("schemeMode", newMode)
         applyTheme.command = ["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File",
-            localPath(Qt.resolvedUrl("../../matugen/apply.ps1")), "-Scheme", newScheme, "-Mode", newMode]
+            localPath(Qt.resolvedUrl("../../matugen/apply.ps1")), "-Scheme", newScheme, "-Mode", newMode, ...WindowManagerStore.colourArgs]
         applyTheme.run()
     }
 

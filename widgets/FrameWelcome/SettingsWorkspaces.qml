@@ -17,6 +17,12 @@ ColumnLayout {
     spacing: 8
 
     Setting {
+        title: qsTr("Window manager")
+        description: qsTr("Auto detects the connected manager; GlazeWM takes priority if both connect. Never start both together.")
+        key: "windowManager"
+        options: [{id: "auto", name: qsTr("Auto")}, {id: "glazewm", name: "GlazeWM"}, {id: "wiri", name: "Wiri"}]
+    }
+    Setting {
         title: qsTr("Window icons")
         description: qsTr("The active workspace's pill shows the icons of its windows.")
         key: "workspaceIcons"
@@ -28,7 +34,7 @@ ColumnLayout {
     }
     Setting {
         title: qsTr("Virtual desktops")
-        description: qsTr("While GlazeWM isn't running, the pills show Windows' virtual desktops; off shows nothing.")
+        description: qsTr("While no selected window manager is connected, the pills show Windows' virtual desktops; off shows nothing.")
         key: "virtualDesktops"
     }
 }

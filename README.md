@@ -14,13 +14,13 @@ A thin frame around your screen, panels that grow out of it, and colours taken f
 
 </div>
 
-Glazelia is an independently maintained GlazeWM-first derivative of [yasbelestia](https://github.com/AshbornXS/yasbelestia), originally created by [AshbornXS](https://github.com/AshbornXS), maintained by [prettycation](https://github.com/prettycation). It keeps GlazeWM as its only supported tiling window manager and removes the built-in launcher.
+Glazelia is an independently maintained GlazeWM-first derivative of [yasbelestia](https://github.com/AshbornXS/yasbelestia), originally created by [AshbornXS](https://github.com/AshbornXS), maintained by [prettycation](https://github.com/prettycation). It supports GlazeWM and Wiri, with automatic selection, and removes the built-in launcher.
 
 ## ✨ Features
 
 - 🖼️ **Frame** – four bars drawn as one frame with rounded inner corners, on the main screen or on every screen.
-- 🧩 **Workspaces** – [GlazeWM](https://github.com/glzr-io/glazewm) workspaces as pills; the active one shows its
-  windows' icons. While GlazeWM is disconnected, Windows' virtual desktops can be shown instead.
+- 🧩 **Workspaces** – [GlazeWM](https://github.com/glzr-io/glazewm) or [Wiri](https://github.com/jolionlands/wiri) workspaces as pills; the active one shows its
+  windows' icons. While no selected manager is connected, Windows' virtual desktops can be shown instead.
   The control above the workspaces indicates the focused container's split direction and opens controls for
   start, exit, reload, pause, horizontal/vertical splits, floating, fullscreen and editing GlazeWM's keybindings.
   Set `GLAZEWM_CONFIG_PATH` if you use a custom GlazeWM config path.
@@ -56,7 +56,7 @@ Glazelia is an independently maintained GlazeWM-first derivative of [yasbelestia
 ## 📦 Requirements
 
 - The latest [YASB 3.0 dev build](https://github.com/amnweb/yasb/releases/tag/dev) with DiskMonitor, LogitechMonitor and AlarmClock
-- GlazeWM for tiling and workspaces (optional Windows virtual desktop fallback when disconnected)
+- GlazeWM or Wiri for tiling and workspaces (optional Windows virtual desktop fallback when disconnected)
 - Fonts: [Rubik](https://fonts.google.com/specimen/Rubik) and [Material Symbols Rounded](https://fonts.google.com/icons),
   downloaded from Google's repositories and installed in Windows for your user on the first start, without
   administrator rights
@@ -106,7 +106,7 @@ If Python is absent or below 3.10, the WASAPI analyser and LX cache helper stay 
 
 The official YASB 3 QML API currently exposes display bands rather than raw PCM or pitch-class/onset features. The original fifths analysis is retained until an upstream native interface can provide equivalent features without changing the visualization.
 
-Version 7 upgrades version 6 and its patch revisions through **Utilities → Updates**. Update YASB first.
+Version 8 upgrades version 7 and its patch revisions through **Utilities → Updates**. Update YASB first.
 If you keep a custom `config.yaml`, add `FrameMedia` before `FrameSystray` in the left bar's `widgets.right` list to use the optional player.
 
 ### Package updates
@@ -252,3 +252,19 @@ Each widget's options are the properties at the top of its QML file.
 ## 📄 License
 
 Distributed under the MIT License. The original copyright notice (Copyright (c) 2026 AshbornXS) and license are retained in [LICENSE](LICENSE). Incorporated third-party licenses are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
+### Wiri integration (v0.3.1)
+
+Install Wiri with its `wiri.exe` and `wiri-ctl.exe` on PATH. In **Settings → Workspaces** choose Auto (default), Wiri, or GlazeWM. Auto selects the connected manager, preferring GlazeWM if both answer. If both are installed and neither is connected, the panel retains the last connected manager as its restart target. Do not run two tiling managers together. Windows virtual desktops remain the fallback. The existing widget names `FrameGlazeWM` and `FrameGlazeWMControl` are kept for configuration compatibility.
+
+The Wiri control panel supports launching, graceful exit, reload, overview, floating, fullscreen, preset width, centering and tab layout. Workspace switching uses exact workspace IDs, including on secondary displays. The event store and native icon integration are adapted from [yasb-wiri](https://github.com/prettycation/yasb-wiri) (MIT); there is no extra widget to install. If a multi-monitor friendly name differs from Wiri's Win32 device name, set `wiriOutputName: "DISPLAY2"` on the corresponding workspace widget instance (use the actual output returned by `wiri-ctl workspaces`). No monitor is guessed on ambiguous multi-display setups.
+
+Wiri defaults to Alt+Shift+B for wallpapers and Alt+Shift+P for the session menu, separately editable from the GlazeWM shortcuts. Wiri's own Alt+B and Alt+Shift+U remain available.
+
+Optional wallpaper-driven Wiri colours are **off by default**. To opt in, add the following after your layout in Wiri's config and enable **Wiri wallpaper colours** under Colours & wallpaper:
+
+```kdl
+include optional=true "glazelia-colours.kdl"
+```
+
+The theme writes only the generated include next to the actual Wiri config (or `WIRI_CONFIG` / `NIRI_CONFIG`). It changes focus-ring, tab-indicator and insert-hint colours, not native border enablement, widths or spacing. Turning the setting off clears only the managed include and restores your own layout colours. Tacky-borders continues to work independently.

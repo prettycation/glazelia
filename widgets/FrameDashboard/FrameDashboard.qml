@@ -30,7 +30,7 @@ Item {
     // metric or imperial
     property string units: ThemeSettings.units
     // The window manager running, found each time the dashboard opens
-    property string windowManager: ""
+    readonly property string windowManager: WindowManagerStore.statusText
     // The curves where the panel meets the bar, its bottom corners and the space around its contents
     property real fillet: 18
     property real cornerRadius: 24
@@ -148,7 +148,7 @@ Item {
     }
 
     function open(pin: bool) {
-        if (!pin && !panel.visible && ThemeSettings.fullscreen(bar.screenName))
+        if (!pin && !panel.visible && (WindowManagerStore.overviewOpen || ThemeSettings.fullscreen(bar.screenName)))
             return
         closeTimer.stop()
         if (panel.visible && !exit.running) {
@@ -165,7 +165,6 @@ Item {
         panel.framesUntilHidden = 0
         now = new Date()
         power.refresh()
-        windowManagerCheck.run()
         sensorsInstalled = FileStore.exists(sensorsFile)
         if (cpuName === "")
             cpuNameCheck.run()
@@ -369,14 +368,6 @@ Item {
         command: ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
             "(Get-CimInstance Win32_Processor | Select-Object -First 1).Name"]
         onFinished: dashboard.cpuName = output.trim()
-    }
-
-    Process {
-        id: windowManagerCheck
-
-        command: ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
-            "(Get-Process glazewm -ErrorAction SilentlyContinue | Select-Object -First 1).Name"]
-        onFinished: dashboard.windowManager = output.trim().toLowerCase() === "glazewm" ? "GlazeWM" : qsTr("No tiling")
     }
 
     // Where the theme keeps the files it fetches: %LOCALAPPDATA%\YASB\data, in this widget's folder
