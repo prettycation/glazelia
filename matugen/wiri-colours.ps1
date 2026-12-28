@@ -47,7 +47,7 @@ if (!$exists -or [IO.File]::ReadAllText($path) -ne $content) {
     $temp = "$path.$([Guid]::NewGuid()).tmp"
     try {
         [IO.File]::WriteAllText($temp, $content)
-        if ($exists) { [IO.File]::Replace($temp, $path, $null) }
+        if ($exists) { [IO.File]::Replace($temp, $path, [NullString]::Value) }
         else { [IO.File]::Move($temp, $path) }
     } finally { if (Test-Path -LiteralPath $temp) { Remove-Item -LiteralPath $temp -Force } }
 }

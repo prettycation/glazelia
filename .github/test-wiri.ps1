@@ -127,10 +127,24 @@ include optional=true "glazelia-colours.kdl"
     $colours = Join-Path $folder 'glazelia-colours.kdl'
     & "$PSScriptRoot/../matugen/wiri-colours.ps1" -ConfigPath $env:WIRI_CONFIG
     if (Test-Path $colours) { throw 'Native border colours must be opt-in' }
-    & "$PSScriptRoot/../matugen/wiri-colours.ps1" -ConfigPath $env:WIRI_CONFIG -Enabled -Colours @{active='#112233'; inactive='#334455'; stack='#556677'}
-    & $ctl validate-config $env:WIRI_CONFIG
-    if ($LASTEXITCODE) { throw 'Generated Wiri colours did not validate' }
-    if ((Get-Content $env:WIRI_CONFIG -Raw) -ne $base -or (Get-Content $colours -Raw) -match 'border\s*\{|\b(on|off|width)\b') { throw 'Wiri colour generation modified geometry/border settings' }
+    $palettes = @(
+        @{active='#112233'; inactive='#334455'; stack='#556677'}
+        @{active='#778899'; inactive='#99aabb'; stack='#bbccdd'}
+    )
+    foreach ($palette in $palettes) {
+        & "$PSScriptRoot/../matugen/wiri-colours.ps1" -ConfigPath $env:WIRI_CONFIG -Enabled -Colours $palette
+        $generated = Get-Content $colours -Raw
+        foreach ($colour in $palette.Values) {
+            if (!$generated.Contains($colour)) { throw "Generated Wiri colours are missing $colour" }
+        }
+        & $ctl validate-config $env:WIRI_CONFIG
+        if ($LASTEXITCODE) { throw 'Generated Wiri colours did not validate' }
+        if ((Get-Content $env:WIRI_CONFIG -Raw) -ne $base -or $generated -match 'border\s*\{|\b(on|off|width)\b') { throw 'Wiri colour generation modified geometry/border settings' }
+    }
+    foreach ($colour in $palettes[0].Values) {
+        if ($generated.Contains($colour)) { throw "Generated Wiri colours still contain $colour from the first palette" }
+    }
+    Write-Host 'PASS: Wiri replaces native colours on consecutive palette changes'
     & "$PSScriptRoot/../matugen/wiri-colours.ps1" -ConfigPath $env:WIRI_CONFIG
     if ((Get-Content $colours -Raw) -match 'layout') { throw 'Disabling colours did not restore static config' }
     # Test the actual workspace and control widgets, not a separate addon.
