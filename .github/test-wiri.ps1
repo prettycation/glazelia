@@ -147,7 +147,7 @@ include optional=true "glazelia-colours.kdl"
                 visible: root.visible, connected: wiri.connected,
                 overview: WindowManagerStore.overviewOpen, workspaces: root.workspaces,
                 windows: Wiri.WiriStore.state.windows,
-                stateError: Wiri.WiriStore.lastError,
+                stateError: Wiri.WiriStore.lastError, configRevision: Wiri.WiriStore.configRevision, configError: Wiri.WiriStore.configError,
                 wallpaperKey: WindowManagerStore.wallpapersHotkey, sessionKey: WindowManagerStore.sessionHotkey
             }))
             const target = FileStore.read("wiri-switch-command.txt").trim()
@@ -180,7 +180,7 @@ include optional=true "glazelia-colours.kdl"
                 FileStore.write("wiri-control-command.txt", "")
                 if (a === "start") control.startManager()
                 else if (a === "quit") control.invoke(["quit"])
-                else if (a === "reload") control.invoke(["raw-request", JSON.stringify({type:"reload_config",data:{}})])
+                else if (a === "reload") control.invoke(["reload-config"])
                 else if (a === "overview") control.invoke(["action","toggle-overview"])
             }
         }
@@ -252,10 +252,13 @@ $form.Size = New-Object Drawing.Size(640,480)
     Wait-For 'overview event reaches the theme' { (Read-Probe).overview }
     Send-Control 'overview'
     Wait-For 'overview exit reaches the theme' { !(Read-Probe).overview }
+    $revision = (Read-Probe).configRevision
     Send-Control 'reload'
-    Start-Sleep -Seconds 2
-    $control = Get-Content "$env:YASB_CONFIG_HOME\wiri-control.json" -Raw | ConvertFrom-Json
-    if ($control.error) { throw "Wiri reload: $($control.error)" }
+    Wait-For 'reload config produces a real successful config_loaded event' {
+        $p = Read-Probe
+        $control = Get-Content "$env:YASB_CONFIG_HOME\wiri-control.json" -Raw | ConvertFrom-Json
+        $p.configRevision -gt $revision -and !$p.configError -and !$control.error
+    }
     Send-Control 'quit'
     Wait-For 'graceful quit clears stale Wiri state and falls back' {
         $p = Read-Probe

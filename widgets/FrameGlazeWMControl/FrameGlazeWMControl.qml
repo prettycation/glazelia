@@ -237,7 +237,7 @@ Item {
                     model: control.isWiri ? [
                         { label: qsTr("Start"), enabled: control.canStart, args: [] },
                         { label: qsTr("Exit"), enabled: control.running, args: ["quit"] },
-                        { label: qsTr("Reload config"), enabled: control.running, args: ["raw-request", JSON.stringify({type:"reload_config", data:{}})] },
+                        { label: qsTr("Reload config"), enabled: control.running, args: ["reload-config"] },
                         { label: qsTr("Overview"), enabled: control.running, args: ["action", "toggle-overview"] },
                         { label: qsTr("Floating"), enabled: control.running && control.focusedWindow, args: ["action", "toggle-window-floating", "--id", String(control.focusedHwnd)] },
                         { label: qsTr("Fullscreen"), enabled: control.running && control.focusedWindow, args: ["action", "fullscreen-window", "--id", String(control.focusedHwnd)] },

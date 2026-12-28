@@ -18,6 +18,7 @@ QtObject {
     property bool overviewOpen: false
     property string configPath: ""
     property string configError: ""
+    property int configRevision: 0
 
     function focus(hwnd: var): void {
         if (!connected || !state.windows.some(w => w.id === hwnd))
@@ -84,6 +85,7 @@ QtObject {
             if (value.type === "config_loaded") {
                 root.configPath = value.data?.config_path || ""
                 root.configError = value.data?.error || ""
+                root.configRevision++
             }
         }
         onFinished: root.reset()
