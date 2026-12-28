@@ -14,13 +14,20 @@ QtObject {
     property string streamError: ""
     property string actionError: ""
     property var pendingId: null
+    property var pendingHwnd: null
     property bool overviewOpen: false
     property string configPath: ""
     property string configError: ""
 
     function focus(hwnd: var): void {
-        if (!connected || action.running || !state.windows.some(w => w.id === hwnd))
+        if (!connected || !state.windows.some(w => w.id === hwnd))
             return
+        if (action.running) {
+            pendingHwnd = hwnd
+            pendingId = null
+            return
+        }
+        actionError = ""
         action.command = ["wiri-ctl.exe", "raw-request", JSON.stringify({
             type: "focus_window", data: {window_hwnd: hwnd}
         })]
@@ -33,6 +40,7 @@ QtObject {
         configPath = ""
         configError = ""
         pendingId = null
+        pendingHwnd = null
     }
 
     function activate(id: var): void {
@@ -40,6 +48,7 @@ QtObject {
             return
         if (action.running) {
             pendingId = id
+            pendingHwnd = null
             return
         }
         actionError = ""
@@ -51,10 +60,12 @@ QtObject {
     }
 
     function drain(): void {
-        let id = pendingId
+        const id = pendingId
+        const hwnd = pendingHwnd
         pendingId = null
-        if (id !== null)
-            activate(id)
+        pendingHwnd = null
+        if (id !== null) activate(id)
+        else if (hwnd !== null) focus(hwnd)
     }
 
     readonly property Process stream: Process {

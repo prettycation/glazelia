@@ -69,6 +69,7 @@ public static class BarCheck {
 $ctl = $null
 $yasbc = $null
 $fixture = $null
+$fixture2 = $null
 function Save-Probe($name) {
     Read-Probe | ConvertTo-Json -Depth 12 | Set-Content (Join-Path $evidence "$name.json")
 }
@@ -203,18 +204,33 @@ include optional=true "glazelia-colours.kdl"
     }
     $fixturePath = Join-Path $env:RUNNER_TEMP 'wiri-test-window.ps1'
     @'
+param([string]$Title)
 Add-Type -AssemblyName System.Windows.Forms
 $form = New-Object Windows.Forms.Form
-$form.Text = "GlazeliaWiriTestWindow"
+$form.Text = $Title
 $form.Size = New-Object Drawing.Size(640,480)
-[void]$form.ShowDialog()
+[Windows.Forms.Application]::Run($form)
 '@ | Set-Content $fixturePath
-    $fixture = Start-Process powershell.exe -ArgumentList "-NoProfile -STA -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$fixturePath`"" -PassThru
+    $fixture = Start-Process powershell.exe -ArgumentList "-NoProfile -STA -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$fixturePath`" -Title GlazeliaWiriTestWindow" -PassThru
     Wait-For 'Win32 window population and real native icon' {
         $p = Read-Probe
         $w = $p.windows | Where-Object title -eq 'GlazeliaWiriTestWindow' | Select-Object -First 1
         $p.workspaces | Where-Object { $_.active -and ($_.icons.hwnd -contains $w.id) -and $w.id }
     } 60
+    # The second ordinary Win32 window receives focus; click the first window's
+    # icon through the same method as the pill's TapHandler.
+    $fixture2 = Start-Process powershell.exe -ArgumentList "-NoProfile -STA -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$fixturePath`" -Title GlazeliaWiriSecondWindow" -PassThru
+    Wait-For 'two persistent windows in the active workspace' {
+        $p = Read-Probe
+        $first = $p.windows | Where-Object title -eq 'GlazeliaWiriTestWindow' | Select-Object -First 1
+        $second = $p.windows | Where-Object title -eq 'GlazeliaWiriSecondWindow' | Select-Object -First 1
+        $first -and $second -and $second.is_focused -and $p.workspaces.Where({ $_.active -and ($_.icons.hwnd -contains $first.id) }).Count -eq 1
+    } 60
+    $target = (Read-Probe).windows | Where-Object title -eq 'GlazeliaWiriTestWindow' | Select-Object -First 1
+    Set-Content (Join-Path $env:YASB_CONFIG_HOME 'wiri-focus-command.txt') $target.id
+    Wait-For 'workspace icon focus activates the correct Win32 HWND' {
+        (Read-Probe).windows | Where-Object { $_.id -eq $target.id -and $_.is_focused }
+    }
     Save-Probe 'connected'
     $p = Read-Probe
     if ($p.windows | Where-Object { $_.title -eq 'YasbBar' }) { throw 'Wiri must not tile YASB bars' }
@@ -227,10 +243,10 @@ $form.Size = New-Object Drawing.Size(640,480)
         $p = Read-Probe
         $p.workspaces | Where-Object { $_.active -and $_.id -eq $empty.id }
     }
-    $target = (Read-Probe).windows | Where-Object title -eq 'GlazeliaWiriTestWindow' | Select-Object -First 1
-    Set-Content (Join-Path $env:YASB_CONFIG_HOME 'wiri-focus-command.txt') $target.id
-    Wait-For 'workspace icon focus activates the correct Win32 HWND' {
-        (Read-Probe).windows | Where-Object { $_.id -eq $target.id -and $_.is_focused }
+    Set-Content (Join-Path $env:YASB_CONFIG_HOME 'wiri-switch-command.txt') $target.workspace_id
+    Wait-For 'switch back reveals persistent windows and native icons' {
+        $p = Read-Probe
+        $p.workspaces | Where-Object { $_.active -and $_.id -eq $target.workspace_id -and ($_.icons.hwnd -contains $target.id) }
     }
     Send-Control 'overview'
     Wait-For 'overview event reaches the theme' { (Read-Probe).overview }
@@ -261,5 +277,5 @@ $form.Size = New-Object Drawing.Size(640,480)
     Get-ChildItem $evidence -Filter 'yasb.log*' | ForEach-Object { Get-Content $_.FullName -Tail 80 | Out-Host }
     if ($ctl) { & $ctl quit 2>$null }
     if ($yasbc -and (Test-Path $yasbc)) { & $yasbc stop 2>$null }
-    if ($fixture) { Stop-Process -Id $fixture.Id -ErrorAction SilentlyContinue }
+    foreach ($process in @($fixture, $fixture2)) { if ($process) { Stop-Process -Id $process.Id -ErrorAction SilentlyContinue } }
 }
