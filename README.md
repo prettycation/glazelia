@@ -255,7 +255,7 @@ Distributed under the MIT License. The original copyright notice (Copyright (c) 
 
 ### Wiri integration (v0.3.1)
 
-Install Wiri with its `wiri.exe` and `wiri-ctl.exe` on PATH. In **Settings → Workspaces** choose Auto (default), Wiri, or GlazeWM. Auto selects the connected manager, preferring GlazeWM if both answer. Do not run two tiling managers together. Windows virtual desktops remain the fallback. The existing widget names `FrameGlazeWM` and `FrameGlazeWMControl` are kept for configuration compatibility.
+Install Wiri with its `wiri.exe` and `wiri-ctl.exe` on PATH. In **Settings → Workspaces** choose Auto (default), Wiri, or GlazeWM. Auto selects the connected manager, preferring GlazeWM if both answer. If both are installed and neither is connected, the panel retains the last connected manager as its restart target. Do not run two tiling managers together. Windows virtual desktops remain the fallback. The existing widget names `FrameGlazeWM` and `FrameGlazeWMControl` are kept for configuration compatibility.
 
 The Wiri control panel supports launching, graceful exit, reload, overview, floating, fullscreen, preset width, centering and tab layout. Workspace switching uses exact workspace IDs, including on secondary displays. The event store and native icon integration are adapted from [yasb-wiri](https://github.com/prettycation/yasb-wiri) (MIT); there is no extra widget to install. If a multi-monitor friendly name differs from Wiri's Win32 device name, set `wiriOutputName: "DISPLAY2"` on the corresponding workspace widget instance (use the actual output returned by `wiri-ctl workspaces`). No monitor is guessed on ambiguous multi-display setups.
 

@@ -23,7 +23,7 @@ function Wait-For($description, [scriptblock]$condition, [int]$seconds = 60) {
         catch { Write-Verbose "$_" }
         Start-Sleep -Milliseconds 500
     } while ((Get-Date) -lt $deadline)
-    throw "Timed out: $description"
+    throw "Timed out: $description. Last workspace state: $(Get-Content (Join-Path $env:YASB_CONFIG_HOME 'wiri-smoke.json') -Raw -ErrorAction SilentlyContinue)"
 }
 function Read-Probe {
     Get-Content (Join-Path $env:YASB_CONFIG_HOME 'wiri-smoke.json') -Raw | ConvertFrom-Json
@@ -221,6 +221,7 @@ $form.Size = New-Object Drawing.Size(640,480)
     if ((Get-BarCount) -ne 4) { throw 'Wiri did not preserve frame bars' }
     $empty = $p.workspaces | Where-Object { !$_.active -and !$_.populated } | Select-Object -First 1
     if (!$empty) { throw 'Expected a dynamic empty Wiri workspace' }
+    if ($empty.id -is [string]) { throw "Wiri workspace identity must remain numeric, got $($empty.id)" }
     Set-Content (Join-Path $env:YASB_CONFIG_HOME 'wiri-switch-command.txt') $empty.id
     Wait-For 'workspace pill switches the real Wiri workspace by exact ID' {
         $p = Read-Probe

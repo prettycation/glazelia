@@ -77,7 +77,7 @@ Item {
     readonly property bool tiling: usingWiri || WindowManagerStore.activeBackend === "glazewm"
     readonly property bool connected: tiling || (virtualDesktops && desktops.desktops.length > 0)
     readonly property var workspaces: tiling ? (usingWiri ? wiri.workspaces : glazewm.workspaces).map((workspace, index) => ({ index: index,
-            name: workspace.displayName || workspace.name, id: workspace.name, active: workspace.displayed,
+            name: workspace.displayName || workspace.name, id: usingWiri ? workspace.id : workspace.name, active: workspace.displayed,
             populated: workspace.windowCount > 0, icons: workspace.icons }))
         : desktops.desktops.map(desktop => ({ index: desktop.number - 1, name: desktop.name,
             active: desktop.number === desktops.current, populated: desktop.populated,

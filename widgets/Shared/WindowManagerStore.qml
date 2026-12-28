@@ -11,11 +11,18 @@ QtObject {
     readonly property bool wiriInstalled: !!ThemeSettings.check.data?.wiri
     readonly property bool glazeConnected: glaze.connected
     readonly property bool wiriConnected: Wiri.WiriStore.connected
+    // Keep the last connected manager as the restart target when both are installed.
+    property string lastConnected: ""
+    onActiveBackendChanged: {
+        if (activeBackend !== "windows") lastConnected = activeBackend
+    }
     readonly property string selected: {
         if (ThemeSettings.windowManager === "wiri" || ThemeSettings.windowManager === "glazewm")
             return ThemeSettings.windowManager
         if (glazeConnected) return "glazewm"
         if (wiriConnected) return "wiri"
+        if (lastConnected === "wiri" && wiriInstalled) return "wiri"
+        if (lastConnected === "glazewm" && glazeInstalled) return "glazewm"
         return wiriInstalled && !glazeInstalled ? "wiri" : "glazewm"
     }
     readonly property string activeBackend: selected === "wiri" && wiriConnected ? "wiri"
