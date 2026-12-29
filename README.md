@@ -259,7 +259,7 @@ Install Wiri with its `wiri.exe` and `wiri-ctl.exe` on PATH. In **Settings → W
 
 The Wiri control panel supports launching, graceful exit, reload, overview, floating, fullscreen, preset width, centering and tab layout. Workspace switching uses exact workspace IDs, including on secondary displays. The event store and native icon integration are adapted from [yasb-wiri](https://github.com/prettycation/yasb-wiri) (MIT); there is no extra widget to install. If a multi-monitor friendly name differs from Wiri's Win32 device name, set `wiriOutputName: "DISPLAY2"` on the corresponding workspace widget instance (use the actual output returned by `wiri-ctl workspaces`). No monitor is guessed on ambiguous multi-display setups.
 
-Wiri defaults to Alt+Shift+B for wallpapers and Alt+Shift+P for the session menu, separately editable from the GlazeWM shortcuts. Wiri's own Alt+B and Alt+Shift+U remain available.
+Wiri defaults to Alt+B for wallpapers and Alt+Shift+P for the session menu, separately editable from the GlazeWM shortcuts. Leave Alt+B unbound in Wiri itself; Alt+Shift+U remains available for Wiri workspace movement. Existing saved Wiri wallpaper defaults of Alt+Shift+B migrate once; other custom shortcuts remain unchanged.
 
 Optional wallpaper-driven Wiri colours are **off by default**. To opt in, add the following after your layout in Wiri's config and enable **Wiri wallpaper colours** under Colours & wallpaper:
 
