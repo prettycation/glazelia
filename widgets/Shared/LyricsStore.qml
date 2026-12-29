@@ -5,6 +5,7 @@ import QtQuick
 import Yasb
 import "LyricsMatch.js" as Match
 import "LyricsTtml.js" as Ttml
+import "LyricsTiming.js" as Timing
 
 QtObject {
     id: store
@@ -35,11 +36,11 @@ QtObject {
     readonly property string leadArtist: target.artists[0] || ""
     readonly property string query: encodeURIComponent((target.title + " " + leadArtist).trim())
     readonly property string state: lookupPending ? "loading" : dashboardLines.length ? "ready" : "none"
-    readonly property var dashboardLines: lines.length ? lines.map(line => {
-        const units = line.timedUnits?.length ? line.timedUnits : line.characterUnits
+    readonly property var displayLines: Timing.prepare(lines, romanizationLines, duration)
+    readonly property var dashboardLines: displayLines.length ? displayLines.map(line => {
         let words = ""
         const marks = []
-        for (const unit of units ?? []) {
+        for (const unit of line.units) {
             marks.push({ time: line.at + unit.start, offset: words.length })
             words += unit.text
         }
@@ -523,7 +524,7 @@ QtObject {
             }
             store.readJson("https://m.kuwo.cn/newh5/singles/songinfoandlrc?musicId=" + match.id, lyric => {
                 const found = Match.list(lyric?.data?.lrclist).filter(Boolean).map(line => ({
-                    at: Number(line.time), words: store.unescapeText(String(line.lineLyric || "")),
+                    at: Number(line.time), words: store.unescapeText(String(line.lineLyric || "")).trim(),
                     timedUnits: [], characterUnits: []
                 })).filter(line => Number.isFinite(line.at))
                 store.finish(found.some(line => line.words.trim()) ? store.sortedLines(found) : [])
@@ -531,9 +532,10 @@ QtObject {
         })
     }
 
-    function resolveCache(text: string) {
+    function resolveCache(text: string, romanization: string) {
         const found = parseLrc(text)
         if (found.some(line => line.words.length > 0)) {
+            romanizationLines = parseLrc(romanization)
             finish(found)
         } else if (retryLocalCache) {
             // Session metadata can arrive before LX has written the new track's lyric to its cache.
@@ -552,8 +554,8 @@ QtObject {
         command: ["python.exe", "-I", script, store.title, store.artist, String(store.duration)]
         format: "json"
         timeout: 3000
-        onFinished: if (trackKey !== "" && trackKey === store.trackKey) store.resolveCache(data?.lyric || "")
-        onFailed: if (trackKey !== "" && trackKey === store.trackKey) store.resolveCache("")
+        onFinished: if (trackKey !== "" && trackKey === store.trackKey) store.resolveCache(data?.lyric || "", data?.romanization || "")
+        onFailed: if (trackKey !== "" && trackKey === store.trackKey) store.resolveCache("", "")
     }
 
     readonly property Timer lookup: Timer {

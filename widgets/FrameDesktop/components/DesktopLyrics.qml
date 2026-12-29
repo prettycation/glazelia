@@ -15,7 +15,7 @@ Item {
 
     CloudLyrics {
         anchors.fill: parent
-        lines: LyricsStore.lines
+        lines: LyricsStore.displayLines
         position: view.position
         duration: view.duration
         highlightColor: view.highlightColor

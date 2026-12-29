@@ -78,3 +78,105 @@ test('malformed or truncated TTML cannot replace usable timed lines', () => {
     assert.equal(ttml.fits([{ at: 2, end: 130 }], 269, true, existing), false)
     assert.equal(ttml.fits([{ at: 2, end: 210 }], 269, true, existing), true)
 })
+
+const timing = load('LyricsTiming.js')
+const desktop = load('../FrameDesktop/components/CloudLyricsLayout.js')
+
+test('mixed tracks preserve provider timing, including late upgrades, without writing estimates back', () => {
+    const timedUnits = [{ text: 'xy', start: .2, end: .7 }]
+    const characterUnits = [{ text: 'ab', start: .1, end: .2 }]
+    const lines = [
+        { at: 1, words: 'xy', timedUnits, span: 2 },
+        { at: 3, words: 'ab', timedUnits: [], characterUnits, span: 2 },
+        { at: 5, words: 'one two' }
+    ]
+    const before = structuredClone(lines)
+    const result = timing.prepare(lines, [], 8)
+    assert.deepEqual(Array.from(result[0].units, u => ({ ...u })), timedUnits)
+    assert.deepEqual(Array.from(result[1].units, u => ({ ...u })), characterUnits)
+    assert.equal(result[2].estimated, true)
+    assert.deepEqual(lines, before)
+    lines[2].timedUnits = [{ text: 'one two', start: .04, end: 2.5 }]
+    const updated = timing.prepare(lines, [], 8)
+    assert.equal(updated[2].estimated, false)
+    assert.equal(updated[2].units[0].start, .04)
+    assert.equal(updated[2].units.at(-1).end, 2.5)
+    assert.equal(lines[2].timedUnits.length, 1)
+})
+
+test('preserves kana clusters, joined emoji and text when allocating pause time', () => {
+    const words = 'きょっ、ぱ 👩‍💻 check-in!'
+    const [line] = timing.prepare([{ at: 1, words, span: .8 }], [], 2)
+    assert.deepEqual(Array.from(line.units, u => u.text), ['きょ', 'っ、', 'ぱ ', '👩‍💻 ', 'check-in!'])
+    assert.equal(line.units.map(u => u.text).join(''), words)
+    assert.ok(line.units[1].end - line.units[1].start > line.units[0].end)
+    let end = 0
+    for (const unit of line.units) {
+        assert.equal(unit.start, end)
+        assert.ok(unit.end > unit.start && unit.end <= .8)
+        end = unit.end
+    }
+})
+
+test('only a nearby reading consistent with the kana can change a kanji duration', () => {
+    const lines = [{ at: 2, words: '青いあ', span: 1 }]
+    const onset = readings => timing.prepare(lines, readings, 4)[0].units[1].start
+    const base = onset([])
+    assert.ok(onset([{ at: 2.04, words: 'aoi a' }]) > base)
+    assert.equal(onset([{ at: 2.2, words: 'aoi a' }]), base)
+    assert.equal(onset([{ at: 2, words: 'ao u u' }]), base)
+    const pair = [{ ...lines[0], span: .1 }, { at: 2.1, words: '青いあ', span: 1 }]
+    const result = timing.prepare(pair, [{ at: 2.09, words: 'aoi a' }], 4)
+    assert.equal(result[0].units[1].start, timing.prepare(pair, [], 4)[0].units[1].start)
+    assert.ok(result[1].units[1].start > base)
+})
+
+test('local pace limits instrumental gaps and respects the remaining track time', () => {
+    const words = '甲乙丙丁'
+    const gap = span => timing.prepare([
+        { at: 0, words, span }, { at: span, words, span: 30 }, { at: span + 30, words }
+    ], [], span + 30.5)
+    const fast = gap(1.2)
+    const slow = gap(3)
+    assert.ok(slow[1].units[1].start > fast[1].units[1].start)
+    assert.ok(slow[1].units.at(-1).end < 5)
+    assert.ok(fast[2].units.at(-1).end <= .5)
+})
+
+test('desktop consumes the same estimated units and fades at an explicit blank cue', () => {
+    const lines = timing.prepare([
+        { at: 1, words: 'きゅう ABC', span: 1 },
+        { at: 2, words: '', span: 10 },
+        { at: 12, words: '例' }
+    ], [], 15)
+    assert.equal(lines[1].units.length, 0)
+    assert.equal(lines[1].estimated, false)
+    const score = desktop.layout(lines, 15)
+    assert.equal(score.length, 2)
+    assert.equal(score[0].fadeStart, 2)
+    const tokens = score[0].rows.flat()
+    assert.equal(tokens.length, lines[0].units.length)
+    lines[0].units.forEach((unit, i) => {
+        assert.equal(tokens[i].text, unit.text)
+        assert.equal(tokens[i].start, 1 + unit.start)
+        assert.ok(Math.abs(tokens[i].end - 1 - unit.end) < 1e-9)
+    })
+})
+
+test('subdivide a timed phrase once for both views without changing the source', () => {
+    const timedUnits = [{ text: ' 甲乙丙', start: .25, end: 3.25 }, { text: ' 👩‍💻', start: 4, end: 5 }]
+    const [line] = timing.prepare([{ at: 1, words: '甲乙丙 👩‍💻', timedUnits }], [], 10)
+    assert.equal(line.estimated, false)
+    assert.equal(timedUnits[0].text, ' 甲乙丙')
+    assert.deepEqual(Array.from(line.units, unit => unit.start), [.25, 1.25, 2.25, 4])
+    assert.deepEqual(Array.from(line.units, unit => unit.text), ['甲', '乙', '丙 ', '👩‍💻'])
+    const tokens = desktop.layout([line], 10)[0].rows.flat()
+    assert.deepEqual(Array.from(tokens, token => token.start), [1.25, 2.25, 3.25, 5])
+})
+
+test('respect the end of a line-only TTML cue and keep accented words intact', () => {
+    const raw = ttml.parseTtml('<p begin="1s" end="1.6s">Привет café</p>')
+    const [line] = timing.prepare(raw, [], 10)
+    assert.deepEqual(Array.from(line.units, u => u.text), ['Привет ', 'café'])
+    assert.ok(line.units.at(-1).end <= .601)
+})
