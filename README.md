@@ -112,6 +112,8 @@ The desktop and dashboard share the same timing. When a line has no word timesta
 Glazelia estimates them from nearby lines, punctuation and syllables. A matching romanization
 track helps estimate Japanese kanji readings. Long gaps and held notes can still be inaccurate.
 Provider timestamps take priority, and estimates stay out of the lyrics cache.
+You can also [train and test a small local model](tools/lyrics/README.md) to refine
+the estimates. The default works without a model.
 
 To disable online lookups for both views, set `fetchOnline` to `false` in
 [`LyricsStore.qml`](widgets/Shared/LyricsStore.qml).

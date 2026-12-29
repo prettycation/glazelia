@@ -36,7 +36,8 @@ QtObject {
     readonly property string leadArtist: target.artists[0] || ""
     readonly property string query: encodeURIComponent((target.title + " " + leadArtist).trim())
     readonly property string state: lookupPending ? "loading" : dashboardLines.length ? "ready" : "none"
-    readonly property var displayLines: Timing.prepare(lines, romanizationLines, duration)
+    readonly property var onsetModel: Timing.parseModel(Environment.value("GLAZELIA_LYRICS_MODEL"))
+    readonly property var displayLines: Timing.prepare(lines, romanizationLines, duration, onsetModel)
     readonly property var dashboardLines: displayLines.length ? displayLines.map(line => {
         let words = ""
         const marks = []
