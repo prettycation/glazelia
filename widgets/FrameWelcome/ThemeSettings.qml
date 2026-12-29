@@ -110,7 +110,7 @@ QtObject {
         : clock === "24h"
 
     function fullscreen(screenName: string): bool {
-        // YASB lowers a fullscreen bar without changing its QML visibility.
+        // FrameWallpaperSync lowers the frame without changing QML visibility.
         const origin = FileStore.read(dataFolder.file("fullscreen.txt")).trim()
         if (!origin) return false
         for (const screen of Qt.application.screens) {

@@ -51,6 +51,14 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+      - name: Check fullscreen transitions and frame configuration
+        shell: powershell
+        run: .\tests\frame-sides.test.ps1
+      - name: Check border colours, workspaces and wallpaper shortcuts
+        shell: pwsh
+        run: |
+          .\tests\leopard-colours.test.ps1
+          node --test tests/leopard-workspaces.test.cjs tests/wallpaper-hotkeys.test.cjs
       - name: Install and test real GlazeWM and YASB 3.0
         shell: pwsh
         env:
