@@ -3,15 +3,6 @@ param([string]$Engine = $env:WALLPAPER_ENGINE_HOME, [switch]$RunningManagers)
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
 $ErrorActionPreference = 'SilentlyContinue'
 
-if ($RunningManagers) {
-    # A different user's daemon cannot serve this desktop's IPC stream.
-    $session = [System.Diagnostics.Process]::GetCurrentProcess().SessionId
-    $names = Get-Process -Name wiri,leopardwm | Where-Object SessionId -eq $session |
-        Select-Object -ExpandProperty ProcessName
-    @{ wiri = $names -contains 'wiri'; leopardwm = $names -contains 'leopardwm' } | ConvertTo-Json -Compress
-    return
-}
-
 function Find-WallpaperEngine {
     $running = Get-Process wallpaper64, wallpaper32 -ErrorAction SilentlyContinue |
         Where-Object Path | Select-Object -First 1
@@ -32,7 +23,7 @@ function Find-WallpaperEngine {
     return ''
 }
 
-function Found($name) { [bool](Get-Command $name -ErrorAction SilentlyContinue) }
+function Found($name) { [bool](Get-Command $name -CommandType Application -ErrorAction SilentlyContinue) }
 
 function Find-LeopardCli {
     # Start the event stream directly so stopping it also stops the CLI behind a Scoop shim.
@@ -44,17 +35,35 @@ function Find-LeopardCli {
                 return $Matches[1]
             }
         }
+        return $cli.Path
     }
-    return 'lwm.exe'
+    return ''
+}
+
+# Workspace discovery must work even if the full setup check times out.
+$leopardCli = Find-LeopardCli
+$tools = [ordered]@{
+    glazewm = (Test-Path (Join-Path $env:ProgramFiles 'glzr.io\GlazeWM\glazewm.exe')) -or (Found 'glazewm.exe')
+    wiri = (Found "wiri.exe") -and (Found "wiri-ctl.exe")
+    leopardwm = [bool]$leopardCli -and (Found 'leopardwm.exe')
+    leopardCli = $leopardCli
+}
+if ($RunningManagers) {
+    # A different user's daemon cannot serve this desktop's IPC stream.
+    $session = [Diagnostics.Process]::GetCurrentProcess().SessionId
+    $running = @{ wiri = $false; leopardwm = $false; installed = $tools }
+    foreach ($process in [Diagnostics.Process]::GetProcesses()) {
+        if ($process.ProcessName -in 'wiri', 'leopardwm' -and $process.SessionId -eq $session) {
+            $running[$process.ProcessName] = $true
+        }
+    }
+    $running | ConvertTo-Json -Compress
+    return
 }
 
 Add-Type -AssemblyName System.Drawing
 $fonts = (New-Object System.Drawing.Text.InstalledFontCollection).Families.Name
-[ordered]@{
-    glazewm = (Found 'glazewm') -or (Test-Path (Join-Path $env:ProgramFiles 'glzr.io\GlazeWM\glazewm.exe'))
-    wiri = (Found "wiri.exe") -and (Found "wiri-ctl.exe")
-    leopardwm = (Found 'leopardwm.exe') -and (Found 'lwm.exe')
-    leopardCli = Find-LeopardCli
+($tools + [ordered]@{
     matugen = (Found 'matugen') -or (Test-Path (Join-Path $env:USERPROFILE '.cargo\bin\matugen.exe'))
     wallpaperEngine = Find-WallpaperEngine
     pawnio = Test-Path (Join-Path $env:ProgramFiles 'PawnIO\PawnIOLib.dll')
@@ -63,4 +72,4 @@ $fonts = (New-Object System.Drawing.Text.InstalledFontCollection).Families.Name
     cpuTemp = Test-Path (Join-Path $env:ProgramFiles 'yasbelestia\cpu-temp.ps1')
     # Downloaded and installed by the guide (install-fonts.ps1)
     fonts = ($fonts -contains 'Rubik') -and ($fonts -contains 'Material Symbols Rounded')
-} | ConvertTo-Json -Compress
+}) | ConvertTo-Json -Compress

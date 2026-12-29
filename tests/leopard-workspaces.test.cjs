@@ -93,3 +93,66 @@ test("reconnect drops partial state, accepts replay and resets revisions on a ne
     assert.equal(restarted.session, "b")
     assert.equal(restarted.revision, 0)
 })
+
+// Evaluate the QML bindings with the same inputs as a completed discovery process.
+const shared = name => readFileSync(join(__dirname, "../widgets/Shared", name), "utf8")
+const manager = shared("WindowManagerStore.qml")
+const leopard = shared("LeopardWM/LeopardStore.qml")
+const wiri = shared("Wiri/WiriStore.qml")
+function binding(qml, field, scope) {
+    const expression = qml.match(new RegExp("\\b" + field + ": (.+)"))[1]
+    return new Function(...Object.keys(scope), "return (" + expression + ")")(...Object.values(scope))
+}
+
+function discovery(check, data, connections = {}) {
+    const root = { glazeConnected: false, leopardConnected: false, wiriConnected: false, ...connections }
+    root.tools = binding(manager, "tools", { ThemeSettings: { check: { data: check } }, discovery: { data } })
+    for (const field of ["wiriInstalled", "leopardInstalled", "disconnected"])
+        root[field] = binding(manager, field, root)
+    const active = binding(manager, "active", { root })
+    const calls = []
+    const Wiri = { WiriStore: { stream: { run: () => calls.push("wiri") } } }
+    const Leopard = { LeopardStore: { subscribe: cli => calls.push(cli) } }
+    const finished = manager.match(/onFinished: \{([\s\S]*?)\n        \}/)[1]
+    new Function("root", "data", "Wiri", "Leopard", finished)(root, data, Wiri, Leopard)
+    return { active, tools: root.tools, calls }
+}
+
+const installed = { glazewm: true, wiri: true, leopardwm: true, leopardCli: "C:/apps/lwm.exe" }
+const running = { installed, leopardwm: true, wiri: false }
+
+test("a missing or timed-out setup check cannot block discovery or a later reconnect", () => {
+    for (const check of [undefined, null, {}]) {
+        assert.equal(discovery(check, undefined).active, true)
+        assert.equal(discovery(check, { installed: {} }).active, true)
+        const result = discovery(check, running)
+        assert.deepEqual(result, { active: true, tools: installed, calls: [installed.leopardCli] })
+        assert.equal(discovery(check, running, { leopardConnected: true }).active, false)
+        assert.deepEqual(discovery(check, { installed, wiri: true }).calls, ["wiri"])
+    }
+    const none = { glazewm: false, leopardwm: false, wiri: false }
+    assert.equal(discovery(none, undefined).active, false)
+    assert.equal(discovery(null, { installed: none }).active, false)
+    assert.deepEqual(discovery(null, { leopardwm: true }).calls, [])
+})
+
+test("a live backend can finish populating the menu without launching another subscription", () => {
+    for (const connected of ["glazeConnected", "wiriConnected", "leopardConnected"]) {
+        const connection = { [connected]: true }
+        assert.equal(discovery({}, undefined, connection).active, true)
+        assert.deepEqual(discovery({}, running, connection), { active: false, tools: installed, calls: [] })
+        assert.equal(discovery(installed, undefined, connection).active, false)
+    }
+})
+
+test("only complete snapshots on a live stream count as connected, independent of setup", () => {
+    const hasLeopard = (streaming, revision) => binding(leopard, "connected", { streaming, state: { revision } })
+    const hasWiri = (running, gotWindows) => binding(wiri, "connected",
+        { stream: { running }, state: { gotWorkspaces: true, gotWindows } })
+    assert.equal(hasLeopard(true, -1), false)
+    assert.equal(hasLeopard(true, 0), true)
+    assert.equal(hasLeopard(false, 0), false)
+    assert.equal(hasWiri(true, false), false)
+    assert.equal(hasWiri(true, true), true)
+    assert.equal(hasWiri(false, true), false)
+})

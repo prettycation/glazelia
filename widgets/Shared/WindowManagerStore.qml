@@ -8,27 +8,31 @@ import "LeopardWM" as Leopard
 QtObject {
     id: root
     readonly property GlazewmTiling glaze: GlazewmTiling {}
-    readonly property bool glazeInstalled: !!ThemeSettings.check.data?.glazewm
-    readonly property bool wiriInstalled: !!ThemeSettings.check.data?.wiri
-    readonly property bool leopardInstalled: !!ThemeSettings.check.data?.leopardwm
+    readonly property var tools: ThemeSettings.check.data?.leopardwm !== undefined ? ThemeSettings.check.data : discovery.data?.installed
+    readonly property bool glazeInstalled: !!tools?.glazewm
+    readonly property bool wiriInstalled: !!tools?.wiri
+    readonly property bool leopardInstalled: !!tools?.leopardwm
     readonly property bool glazeConnected: glaze.connected
     readonly property bool wiriConnected: Wiri.WiriStore.connected
     readonly property bool leopardConnected: Leopard.LeopardStore.connected
-    // Discover the current daemon only while disconnected. A closed stream
-    // triggers discovery again, including after a switch outside the panel.
+    readonly property bool disconnected: !glazeConnected && !wiriConnected && !leopardConnected
+    // Populate the switch menu even if setup times out while GlazeWM is connected.
+    // A closed stream triggers discovery again, including after an external switch.
     readonly property Process discovery: Process {
         command: ["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File",
             decodeURIComponent(Qt.resolvedUrl("../FrameWelcome/setup-check.ps1").toString().replace("file:///", "")),
             "-RunningManagers"]
         format: "json"
-        timeout: 5000
+        // Cold Windows PowerShell startup alone can take longer than the retry interval.
+        timeout: 30000
         interval: 5000
-        active: (root.wiriInstalled || root.leopardInstalled)
-            && !root.glazeConnected && !root.wiriConnected && !root.leopardConnected
+        active: root.tools?.leopardwm === undefined || (root.disconnected && (root.wiriInstalled || root.leopardInstalled))
         onFinished: {
-            if (!active) return
-            if (root.wiriInstalled && data?.wiri) Wiri.WiriStore.stream.run()
-            if (root.leopardInstalled && data?.leopardwm) Leopard.LeopardStore.stream.run()
+            if (!root.disconnected) return
+            if (data?.wiri && data.installed?.wiri && !Wiri.WiriStore.stream.running)
+                Wiri.WiriStore.stream.run()
+            if (data?.leopardwm && data.installed?.leopardwm)
+                Leopard.LeopardStore.subscribe(data.installed.leopardCli)
         }
     }
     // Keep the last connected manager as the restart target during a reconnect.

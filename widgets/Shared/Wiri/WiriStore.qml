@@ -2,14 +2,12 @@ pragma Singleton
 import QtQuick
 import Yasb
 import "State.js" as State
-import "../../FrameWelcome"
 
 QtObject {
     id: root
 
     property var state: State.initial()
-    readonly property bool enabled: !!ThemeSettings.check.data?.wiri
-    readonly property bool connected: enabled && stream.running && state.gotWorkspaces && state.gotWindows
+    readonly property bool connected: stream.running && state.gotWorkspaces && state.gotWindows
     readonly property string lastError: actionError || streamError
     property string streamError: ""
     property string actionError: ""

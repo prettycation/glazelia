@@ -1,16 +1,14 @@
 pragma Singleton
 import QtQuick
 import Yasb
-import "../../FrameWelcome"
 import "State.js" as State
 
 QtObject {
     id: root
 
-    readonly property bool enabled: !!ThemeSettings.check.data?.leopardwm
-    readonly property string cli: ThemeSettings.check.data?.leopardCli || "lwm.exe"
+    property string cli: ""
     readonly property bool streaming: stream.running
-    readonly property bool connected: enabled && streaming && state.revision >= 0
+    readonly property bool connected: streaming && state.revision >= 0
     readonly property string lastError: actionError || streamError
     property string streamError: ""
     property string actionError: ""
@@ -33,10 +31,11 @@ QtObject {
             stream.kill()
     }
 
-    // Stop explicitly if the executable disappears during a subscription.
-    onEnabledChanged: {
-        if (!enabled && stream)
-            disconnectStream("")
+    function subscribe(executable: string): void {
+        if (stream.running || !executable)
+            return
+        cli = executable
+        stream.run()
     }
     onStreamingChanged: {
         if (streaming) {
@@ -75,7 +74,7 @@ QtObject {
         }
         onFinished: root.reset()
         onFailed: error => {
-            if (root.enabled && !root.streamError)
+            if (!root.streamError)
                 root.streamError = String(error || root.stream.errorOutput)
             root.reset()
         }
