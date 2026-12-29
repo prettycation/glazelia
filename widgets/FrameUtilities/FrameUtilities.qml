@@ -105,6 +105,41 @@ Item {
         id: network
     }
 
+    // When a VPN or Ethernet is primary, use the connected row from the drawer's existing Wi-Fi scan.
+    readonly property string primaryWifiSsid: network.primary?.kind === "wifi" ? network.primary.ssid || "" : ""
+
+    Instantiator {
+        id: wifiRows
+
+        active: drawer.visible && wifi.enabled && !utilities.primaryWifiSsid
+        model: wifi.networks
+        delegate: QtObject {
+            required property bool connected
+            required property string ssid
+        }
+    }
+
+    readonly property string wifiStatus: {
+        if (!wifi.enabled)
+            return qsTr("Off")
+        if (primaryWifiSsid)
+            return primaryWifiSsid
+        for (let i = 0; i < wifiRows.count; ++i) {
+            const row = wifiRows.objectAt(i)
+            if (row?.connected)
+                return row.ssid || qsTr("Connected")
+        }
+        if (network.primary?.kind === "wifi")
+            return network.primary.name || qsTr("Connected")
+        if (wifi.connecting)
+            return qsTr("Connecting…")
+        if (wifi.scanning)
+            return qsTr("Scanning…")
+        if (wifi.error === "accessDenied" || wifi.error === "scanFailed")
+            return qsTr("Status unknown")
+        return qsTr("Not connected")
+    }
+
     // The Pomodoro timer reads these from the first widget attached to it
     QtObject {
         id: pomodoro
@@ -486,6 +521,7 @@ Item {
             horizontalAlignment: Text.AlignHCenter
             // A blank line without one, so every tile is as tall and the rows line up
             text: tile.status || " "
+            textFormat: Text.PlainText
             elide: Text.ElideRight
             color: utilities.secondaryColor
             font.pixelSize: 10
@@ -566,7 +602,7 @@ Item {
                                 visible: wifi.available
                                 glyph: wifi.enabled ? "wifi" : "wifi_off"
                                 name: qsTr("Wi-Fi")
-                                status: !wifi.enabled ? qsTr("Off") : network.primary?.kind === "wifi" ? network.primary.ssid : qsTr("Not connected")
+                                status: utilities.wifiStatus
                                 on: wifi.enabled
                                 onClicked: wifi.setEnabled(!wifi.enabled)
                             }
