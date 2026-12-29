@@ -75,7 +75,9 @@ For smoother scrolling or a translucent overview, turn on the corresponding [Win
 | 11 | Settings → Accessibility → Visual effects | Animation effects | Transparency effects |
 | 10 | Settings → Ease of Access → Display | Show animations in Windows | Show transparency in Windows |
 
-- **If windows jump into place**, check the scroll and layout durations under `[animation]` in `config.toml`.
+- **If windows jump into place**, run `lwm doctor` and check the Motion line. If it reports that Windows
+  animation effects were off, check the setting above, run `lwm reload`, then run `lwm doctor` again.
+  If motion is full, check the scroll and layout durations under `[animation]` in `config.toml`.
   LeopardWM may also skip animations on battery power or when energy saver is on.
 - **If the overview looks opaque**, enable transparency for Acrylic. Windows may show open windows behind the
   cards. LeopardWM 0.4.7 has no separate wallpaper setting. For the lightest tint, set `background_opacity = 0`
