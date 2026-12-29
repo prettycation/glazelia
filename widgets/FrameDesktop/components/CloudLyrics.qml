@@ -185,14 +185,14 @@ Item {
                 y: Math.max(10, Math.min(parent.height - height - 24, (parent.height - height) * .66)) - sheet.fade * 12
                 spacing: 9
                 Repeater {
-                    model: sheet.visible ? sheet.line.rows : []
+                    model: sheet.visible ? (sheet.line?.rows ?? []) : []
                     Phrase {
                         required property int index
                         required property var modelData
                         width: parent.width
                         tokens: modelData
                         rowIndex: index
-                        rowCount: sheet.line.rows.length
+                        rowCount: sheet.line?.rows.length ?? 1
                     }
                 }
             }
