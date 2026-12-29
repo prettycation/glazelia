@@ -202,13 +202,29 @@ fullscreen notifications from Windows during transitions. Restart YASB after upd
 ## Window managers
 
 Choose **Settings → Workspaces → Window manager**. **Auto** checks connected managers in order of preference
-(GlazeWM, Wiri, LeopardWM). When none is connected, the panel remembers the last connected manager as its restart target.
+(GlazeWM, Wiri, LeopardWM). While YASB is running, the panel remembers the last connected manager during reconnects.
 Run only one tiling manager at a time. You can enable **Virtual desktops** as a fallback.
 Turn on **Hide empty workspaces** to show only the active workspace and workspaces with windows.
+
+### Switching managers and restoring the last choice
+
+The **Switch to** buttons in the top-left menu and **Start** for LeopardWM use PowerShell 7
+(`pwsh.exe` on PATH) and `%USERPROFILE%\Documents\Scripts\Switch-WindowManager.ps1` from
+[dotfiles PR #21](https://github.com/prettycation/dotfiles/pull/21). You can also start a manager yourself and let **Auto** connect.
+
+To restore your choice at sign-in, run the same script without arguments from your login task.
+The dotfiles startup script already does this. It keeps any running manager. Otherwise, an explicit
+selection in Settings takes priority. In **Auto**, the script tries the last successful menu switch
+before falling back to the first available manager. A temporary fallback preserves your saved choice.
 
 ### LeopardWM integration (v0.4.7)
 
 Put `leopardwm.exe` and `lwm.exe` on PATH. Select **LeopardWM** or leave **Auto** on.
+The switch script checks that `%APPDATA%\leopardwm\config\config.toml` is readable before stopping the current manager.
+If you place `shortcuts.ahk` beside it, the script validates and starts it with
+`%ProgramFiles%\AutoHotkey\v2\AutoHotkey64.exe`. Standard user permissions work for ordinary windows.
+Windows can [block simulated input to elevated applications](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-sendinput#remarks).
+
 See [Windows visual effects](#optional-windows-visual-effects-for-leopardwm) for scrolling and overview settings.
 
 When LeopardWM is connected and selected, Glazelia uses the primary screen's wallpaper to colour the focused window's border.
