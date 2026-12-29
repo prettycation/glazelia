@@ -31,7 +31,7 @@ Glazelia is an independently maintained GlazeWM-first derivative of [yasbelestia
   and notifications. The bar shows the lowest known charge among online Logitech devices. Choose **General → Logitech devices** for an icon instead.
 - **Media widget** – enable **Apps & taskbar → Media widget** to show the current track. Hover for a vinyl cover,
   playback controls and a radial visualizer. It shares the player and timeline with Dashboard and Desktop.
-- 📊 **Dashboard** – hover the top edge for an overview, media with synced lyrics ([lrclib](https://lrclib.net)),
+- 📊 **Dashboard** – hover the top edge for an overview, media with synced lyrics,
   performance graphs with your disks' space and health, and the weather.
 - **Desktop overlay** – a clock, system meters, an audio-reactive circle of fifths, and animated lyrics on the main screen.
 - 🎛️ **Right edge** – notification toasts, a volume/brightness OSD, a session menu and a utilities panel with a control
@@ -97,9 +97,20 @@ The current five-degree audio analyser, Windows work-area lookup and optional LX
 Desktop and Dashboard share one media session, playback clock, hardware monitor service and lyrics store. The animated lyrics use the active Windows media session. They look for a local LRC in
 `%LOCALAPPDATA%/YASB/lyrics` (named `Artist - Track.lrc`), then the LX Music cache, then
 online providers. Local LRC files can use LDDC's enhanced or word-timed format.
+
+Online lookup starts during playback. Glazelia searches NetEase Cloud Music first, using the song title,
+artist credits, album and duration to rank recordings. The matching rules are inspired by
+[Folia](https://github.com/chthollyphile/folia-major). Word-timed YRC takes priority. When only line timing
+is available, the lyrics appear immediately while Glazelia checks [AMLL](https://amll.dev) for word timing.
+If NetEase has no usable lyrics, Glazelia also tries QQ Music, AMLL, [LRCLIB](https://lrclib.net) and Kuwo.
+
+To try your own NetEase-compatible API first, set `GLAZELIA_NETEASE_API` to its base URL and restart YASB.
+The service needs to support `/cloudsearch` and `/lyric/new`. Public services remain available as fallbacks.
+
 The lyrics appear as staggered phrases with short guide marks and a timed highlight.
 A line-only LRC can show estimated timing between line markers. To disable online lookups for both views, set `fetchOnline` to `false` in
 [`LyricsStore.qml`](widgets/Shared/LyricsStore.qml).
+
 Independently enable or disable the clock, meters, fifths and lyrics in
 [`FrameDesktop.qml`](widgets/FrameDesktop/FrameDesktop.qml). The overlay pauses while the hosting bar is hidden (including its fullscreen rule).
 If Python is absent or below 3.10, the WASAPI analyser and LX cache helper stay disabled until YASB reloads; the other components remain available.

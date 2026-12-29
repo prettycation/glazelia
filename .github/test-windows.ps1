@@ -69,6 +69,8 @@ public static class BarCheck {
 try {
     node "$PSScriptRoot/test-disks.cjs"
     if ($LASTEXITCODE) { throw 'Disk merge tests failed' }
+    node "$PSScriptRoot/test-lyrics.cjs"
+    if ($LASTEXITCODE) { throw 'Lyrics tests failed' }
     foreach ($script in Get-ChildItem widgets -Filter '*.ps1' -Recurse) {
         $errors = $null
         [void][Management.Automation.Language.Parser]::ParseFile($script.FullName, [ref]$null, [ref]$errors)
@@ -408,6 +410,10 @@ window_rules:
             if (!overlay)
                 return
             const lines = LyricsStore.parseLrc("[offset:100]\n[00:01.00]<00:01.00>one<00:01.40>two\n[00:03.00]three")
+            const track = LyricsStore.neteaseTracks({
+                lrc: { lyric: "[00:03]fallback" },
+                yrc: { lyric: "[3000,2500](3000,1000,0)one (4100,1400,0)two" }
+            })
             FileStore.write("desktop-smoke.json", JSON.stringify({
                 visible: overlay.visible, sharedPlayer: overlay.player === MediaStore.player,
                 sharedCpu: overlay.processor !== null && overlay.processor === MonitorStore.cpu,
@@ -418,6 +424,8 @@ window_rules:
                 gpuInterval: MonitorStore.gpu?.updateInterval ?? 0,
                 parser: lines.length === 2 && Math.abs(lines[0].at - 1.1) < .001
                     && lines[0].characterUnits.length === 2 && lines[0].words === "onetwo"
+                    && track?.lines[0]?.words === "one two"
+                    && Math.abs(track.lines[0].timedUnits[1]?.start - 1.1) < .001
             }))
         }
     }
@@ -623,7 +631,7 @@ window_rules:
     if ($log -match 'Some widgets have errors|could not load.*using the built-in bar|uses the default theme, its theme could not load|Error loading config|Traceback \(most recent call last\)') {
         throw 'YASB logged a theme/widget load failure'
     }
-    $workspaceErrors = Select-String -Path "$env:YASB_CONFIG_HOME\yasb.log" -Pattern '(?:FrameGlazeWM(?:Control)?|FrameUtilities|FrameStatus|FramePowerMenu|Popout|WifiStore|WifiDemand|FrameDashboard|OverviewPage|PerformancePage|MediaPage|FrameDesktop|DesktopOverlay|MediaStore|MonitorStore|LyricsStore|RuntimeStore|WindowManagerStore|WiriStore|WiriWorkspaceList|FrameMedia|FrameClock|FrameDrawer|FrameWallpaperSync|FrameWallpapers|FrameWelcome|ThemeSettings|DiskMetrics)\.(?:qml|js).*(Error:|is not a type|Cannot assign|is not defined|Type .* unavailable)'
+    $workspaceErrors = Select-String -Path "$env:YASB_CONFIG_HOME\yasb.log" -Pattern '(?:FrameGlazeWM(?:Control)?|FrameUtilities|FrameStatus|FramePowerMenu|Popout|WifiStore|WifiDemand|FrameDashboard|OverviewPage|PerformancePage|MediaPage|FrameDesktop|DesktopOverlay|MediaStore|MonitorStore|LyricsStore|LyricsMatch|LyricsTtml|RuntimeStore|WindowManagerStore|WiriStore|WiriWorkspaceList|FrameMedia|FrameClock|FrameDrawer|FrameWallpaperSync|FrameWallpapers|FrameWelcome|ThemeSettings|DiskMetrics)\.(?:qml|js).*(Error:|is not a type|Cannot assign|is not defined|Type .* unavailable)'
     if ($workspaceErrors) { $workspaceErrors | Out-Host; throw 'Theme widget emitted QML errors' }
     Write-Host 'PASS: real YASB 3.0 and GlazeWM integration'
 } finally {
