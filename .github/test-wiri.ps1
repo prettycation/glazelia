@@ -105,7 +105,7 @@ try {
     }
     $settingsDir = Join-Path $env:LOCALAPPDATA 'YASB\data\ashbornxs.yasbelestia\FrameWelcome'
     New-Item -ItemType Directory -Force $settingsDir | Out-Null
-    @{ seenVersion = 8; hideTaskbar = $false; virtualDesktops = $true; workspaceIcons = $true; windowManager = 'auto' } | ConvertTo-Json | Set-Content "$settingsDir\settings.json" -Encoding utf8
+    @{ seenVersion = 8; hideTaskbar = $false; virtualDesktops = $true; workspaceIcons = $true; windowManager = 'auto'; wiriWallpapersHotkey = 'alt+shift+b' } | ConvertTo-Json | Set-Content "$settingsDir\settings.json" -Encoding utf8
     $env:WIRI_CONFIG = Join-Path $folder 'config.kdl'
     @'
 version "1.0"
@@ -212,9 +212,10 @@ include optional=true "glazelia-colours.kdl"
         $p = Read-Probe
         $p.backend -eq 'wiri' -and $p.connected -and $p.visible -and $p.workspaces.Count -ge 1
     } 90
-    Wait-For 'Wiri shortcuts do not conflict with configured Wiri actions' {
+    Wait-For 'old persisted Wiri wallpaper default migrates to Alt+B' {
         $p = Read-Probe
-        $p.wallpaperKey -eq 'alt+shift+b' -and $p.sessionKey -eq 'alt+shift+p'
+        $saved = Get-Content "$settingsDir\settings.json" -Raw | ConvertFrom-Json
+        $p.wallpaperKey -eq 'alt+b' -and $p.sessionKey -eq 'alt+shift+p' -and $saved.wiriWallpapersHotkey -eq 'alt+b' -and $saved.wiriWallpaperShortcutMigrated
     }
     $fixturePath = Join-Path $env:RUNNER_TEMP 'wiri-test-window.ps1'
     @'
