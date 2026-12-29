@@ -18,9 +18,10 @@ ColumnLayout {
 
     Setting {
         title: qsTr("Window manager")
-        description: qsTr("Auto detects the connected manager; GlazeWM takes priority if both connect. Never start both together.")
+        description: qsTr("Auto follows the connected manager. Use the window manager panel to switch. A manual choice also sets the next login default.")
         key: "windowManager"
-        options: [{id: "auto", name: qsTr("Auto")}, {id: "glazewm", name: "GlazeWM"}, {id: "wiri", name: "Wiri"}]
+        options: [{id: "auto", name: qsTr("Auto")}, {id: "glazewm", name: "GlazeWM"},
+            {id: "wiri", name: "Wiri"}, {id: "leopardwm", name: "LeopardWM"}]
     }
     Setting {
         title: qsTr("Window icons")

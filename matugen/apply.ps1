@@ -3,7 +3,8 @@
 # scheme or mode is picked; each passes -Scheme and -Mode, which the theme's settings keep.
 # FrameWallpapers passes -Image, the picked wallpaper's preview, to recolour at once instead of waiting the ~6 s
 # Wallpaper Engine takes to update Windows' wallpaper (which then recolours again from the real picture).
-param([string]$Scheme = 'scheme-smart', [string]$Mode = 'dark', [string]$Image, [ValidateSet("on","off")][string]$WiriMode = "off", [string]$WiriConfig)
+param([string]$Scheme = 'scheme-smart', [string]$Mode = 'dark', [string]$Image,
+    [ValidateSet("on","off")][string]$WiriMode = "off", [string]$WiriConfig, [string]$LeopardCli)
 
 $wiriScript = Join-Path $PSScriptRoot "wiri-colours.ps1"
 if ($WiriConfig -and $WiriMode -eq "off") { & $wiriScript -ConfigPath $WiriConfig }
@@ -31,6 +32,10 @@ if (Test-Path -LiteralPath $tackyColors) {
     $c = @{}
     Get-Content -LiteralPath $tackyColors | ForEach-Object { $k, $v = $_ -split '=', 2; if ($v) { $c[$k.Trim()] = $v.Trim() } }
     if ($WiriConfig -and $WiriMode -eq "on") { & $wiriScript -ConfigPath $WiriConfig -Colours $c -Enabled }
+    if ($LeopardCli) {
+        try { & (Join-Path $PSScriptRoot "leopard-colours.ps1") -Cli $LeopardCli -Colour $c.active }
+        catch { Write-Error "Could not sync LeopardWM's border: $_" }
+    }
     if (!(Test-Path -LiteralPath $tackyConfig)) { $c = $null }
 }
 if ($c -and (Test-Path -LiteralPath $tackyConfig)) {

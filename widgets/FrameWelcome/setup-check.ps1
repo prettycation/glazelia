@@ -1,7 +1,16 @@
 # What the theme uses, for the welcome guide, as JSON: whether each program is installed. The fonts are checked in QML.
-param([string]$Engine = $env:WALLPAPER_ENGINE_HOME)
+param([string]$Engine = $env:WALLPAPER_ENGINE_HOME, [switch]$RunningManagers)
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
 $ErrorActionPreference = 'SilentlyContinue'
+
+if ($RunningManagers) {
+    # A different user's daemon cannot serve this desktop's IPC stream.
+    $session = [System.Diagnostics.Process]::GetCurrentProcess().SessionId
+    $names = Get-Process -Name wiri,leopardwm | Where-Object SessionId -eq $session |
+        Select-Object -ExpandProperty ProcessName
+    @{ wiri = $names -contains 'wiri'; leopardwm = $names -contains 'leopardwm' } | ConvertTo-Json -Compress
+    return
+}
 
 function Find-WallpaperEngine {
     $running = Get-Process wallpaper64, wallpaper32 -ErrorAction SilentlyContinue |
@@ -25,11 +34,27 @@ function Find-WallpaperEngine {
 
 function Found($name) { [bool](Get-Command $name -ErrorAction SilentlyContinue) }
 
+function Find-LeopardCli {
+    # Start the event stream directly so stopping it also stops the CLI behind a Scoop shim.
+    $cli = Get-Command 'lwm.exe' -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($cli) {
+        $shim = [IO.Path]::ChangeExtension($cli.Path, '.shim')
+        foreach ($line in (Get-Content -LiteralPath $shim -Encoding UTF8 -ErrorAction SilentlyContinue)) {
+            if ($line -match '^\s*path\s*=\s*"([^"]+)"\s*$' -and (Test-Path -LiteralPath $Matches[1] -PathType Leaf)) {
+                return $Matches[1]
+            }
+        }
+    }
+    return 'lwm.exe'
+}
+
 Add-Type -AssemblyName System.Drawing
 $fonts = (New-Object System.Drawing.Text.InstalledFontCollection).Families.Name
 [ordered]@{
     glazewm = (Found 'glazewm') -or (Test-Path (Join-Path $env:ProgramFiles 'glzr.io\GlazeWM\glazewm.exe'))
     wiri = (Found "wiri.exe") -and (Found "wiri-ctl.exe")
+    leopardwm = (Found 'leopardwm.exe') -and (Found 'lwm.exe')
+    leopardCli = Find-LeopardCli
     matugen = (Found 'matugen') -or (Test-Path (Join-Path $env:USERPROFILE '.cargo\bin\matugen.exe'))
     wallpaperEngine = Find-WallpaperEngine
     pawnio = Test-Path (Join-Path $env:ProgramFiles 'PawnIO\PawnIOLib.dll')
