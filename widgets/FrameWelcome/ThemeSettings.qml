@@ -78,13 +78,15 @@ QtObject {
     // settings bring these defaults back
     readonly property var hotkeyDefaults: ({
         wallpapersHotkey: "alt+b", sessionHotkey: "alt+shift+u", dashboardHotkey: "",
-        wiriWallpapersHotkey: "alt+shift+b", wiriSessionHotkey: "alt+shift+p"
+        wiriWallpapersHotkey: "alt+b", wiriSessionHotkey: "alt+shift+p"
     })
     property string wallpapersHotkey: hotkeyDefaults.wallpapersHotkey
     property string sessionHotkey: hotkeyDefaults.sessionHotkey
     property string dashboardHotkey: hotkeyDefaults.dashboardHotkey
     property string wiriWallpapersHotkey: hotkeyDefaults.wiriWallpapersHotkey
     property string wiriSessionHotkey: hotkeyDefaults.wiriSessionHotkey
+    // One-time migration of the old Wiri wallpaper default; later custom choices remain untouched.
+    property bool wiriWallpaperShortcutMigrated: true
 
     // Saved in settings.json; grouped as the guide's settings sections show them
     readonly property list<string> keys: [
@@ -101,7 +103,7 @@ QtObject {
         // Shortcuts
         "wallpapersHotkey", "sessionHotkey", "dashboardHotkey", "wiriWallpapersHotkey", "wiriSessionHotkey",
         // Remembered, not picked in the guide
-        "seenVersion", "resume", "mediaPinned"
+        "seenVersion", "resume", "mediaPinned", "wiriWallpaperShortcutMigrated"
     ]
 
     readonly property bool use24Hour: clock === "auto" ? Qt.locale().timeFormat(Locale.ShortFormat).indexOf("H") >= 0
@@ -150,14 +152,19 @@ QtObject {
             oldScheme.length === 2 ? { scheme: oldScheme[0], schemeMode: oldScheme[1] } : {}, parse(file))
         if (FileStore.exists(oldPinFile))
             saved.mediaPinned = FileStore.read(oldPinFile).trim() === "true"
+        const migrateWallpaperKey = saved.wiriWallpaperShortcutMigrated !== true
+            && saved.wiriWallpapersHotkey === "alt+shift+b"
+        if (migrateWallpaperKey)
+            saved.wiriWallpapersHotkey = hotkeyDefaults.wiriWallpapersHotkey
+        saved.wiriWallpaperShortcutMigrated = true
         for (const key of keys) {
             if (typeof saved[key] === typeof this[key])
                 this[key] = saved[key]
         }
         // Written to the new file first, so the old ones go only once it holds them
-        if (moving && file !== "") {
+        if ((moving || migrateWallpaperKey) && file !== "") {
             set("resume", resume)
-            if (FileStore.exists(file))
+            if (moving && FileStore.exists(file))
                 removeOld.run()
         }
     }
