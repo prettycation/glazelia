@@ -8,6 +8,7 @@ import Yasb.Themes
 import "../FrameWelcome"
 import "../Shared"
 import "../Shared/Wiri" as Wiri
+import "../Shared/LeopardWM" as Leopard
 
 // The workspaces of GlazeWM as pills instead of numbers or
 // names: the workspace the monitor shows is a long pill in the accent colour, workspaces with windows are short pills
@@ -70,14 +71,19 @@ Item {
     font.pixelSize: theme.bar.font.pixelSize
     font.weight: theme.bar.font.weight
 
-    // GlazeWM's workspaces, or Windows' virtual desktops, in the same shape: index, name,
+    // Tiling workspaces or Windows' virtual desktops, in the same shape: index, name,
     // active, populated and icons
     property string wiriOutputName: ""
+    property string leopardOutputName: ""
     readonly property bool usingWiri: WindowManagerStore.activeBackend === "wiri"
-    readonly property bool tiling: usingWiri || WindowManagerStore.activeBackend === "glazewm"
-    readonly property bool connected: tiling || (virtualDesktops && desktops.desktops.length > 0)
-    readonly property var workspaces: tiling ? (usingWiri ? wiri.workspaces : glazewm.workspaces).map((workspace, index) => ({ index: index,
-            name: workspace.displayName || workspace.name, id: usingWiri ? workspace.id : workspace.name, active: workspace.displayed,
+    readonly property bool usingLeopard: WindowManagerStore.activeBackend === "leopardwm"
+    readonly property bool tiling: usingWiri || usingLeopard || WindowManagerStore.activeBackend === "glazewm"
+    readonly property var workspaceSource: usingLeopard ? leopard : usingWiri ? wiri : glazewm
+    readonly property bool connected: tiling ? (!usingLeopard || leopard.workspaces.length > 0)
+        : virtualDesktops && desktops.desktops.length > 0
+    readonly property var workspaces: tiling ? workspaceSource.workspaces.map((workspace, index) => ({ index: index,
+            name: workspace.displayName || workspace.name, id: usingWiri || usingLeopard ? workspace.id : workspace.name,
+            active: workspace.displayed, focused: workspace.focused,
             populated: workspace.windowCount > 0, icons: workspace.icons }))
         : desktops.desktops.map(desktop => ({ index: desktop.number - 1, name: desktop.name,
             active: desktop.number === desktops.current, populated: desktop.populated,
@@ -112,20 +118,24 @@ Item {
     }
 
     function switchTo(index: int) {
-        if (index === activeIndex || !workspaces[index])
+        if (!workspaces[index])
             return
+        if (index === activeIndex) {
+            // An already displayed workspace can belong to the unfocused monitor.
+            if (usingLeopard && switchingTo < 0 && !workspaces[index].focused)
+                leopard.activateWorkspace(workspaces[index].id)
+            return
+        }
         pendingWorkspaceId = workspaces[index].id ?? index
         switchingTo = index
         switchTimeout.restart()
-        if (usingWiri)
-            wiri.activateWorkspace(workspaces[index].id)
-        else if (tiling)
-            glazewm.activateWorkspace(workspaces[index].id)
+        if (tiling)
+            workspaceSource.activateWorkspace(workspaces[index].id)
         else
             desktops.switchTo(index + 1)
     }
 
-    onUsingWiriChanged: switchingTo = -1
+    onWorkspaceSourceChanged: switchingTo = -1
     onTilingChanged: switchingTo = -1
     onWorkspacesChanged: {
         if (switchingTo < 0) return
@@ -147,6 +157,13 @@ Item {
         id: wiri
         screenName: root.bar?.screenName ?? ""
         outputName: root.wiriOutputName
+        appIcons: ({ enabledActive: root.showAppIcons, maxIcons: root.maxIcons, hideDuplicates: root.hideDuplicates })
+    }
+
+    Leopard.LeopardWorkspaceList {
+        id: leopard
+        screenName: root.bar?.screenName ?? ""
+        outputName: root.leopardOutputName
         appIcons: ({ enabledActive: root.showAppIcons, maxIcons: root.maxIcons, hideDuplicates: root.hideDuplicates })
     }
 

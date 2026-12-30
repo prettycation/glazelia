@@ -18,7 +18,7 @@ import "../Shared"
 // by favourites, folder and main colour, shuffling on a timer, and Wallhaven's pictures (wallhaven.cc), saved in a
 // Wallhaven folder inside the wallpaper folder. A wallpaper goes on this screen or all of them, pictures after one of
 // YASB's transitions; the theme then takes its colours with matugen.
-// Arrows or the wheel move, Enter or a click on the picked one sets it, a click on another picks it, F or a right-click
+// Arrows, H/L or the wheel move, Enter or a click on the picked one sets it, a click on another picks it, F or a right-click
 // makes it a favourite, / searches, Escape closes. Your own picture files can be
 // renamed (F2) and moved to the Recycle Bin (Delete, twice).
 Item {
@@ -566,9 +566,10 @@ Item {
 
     function keyPressed(event: var) {
         const vertical = layout === "grid" ? cards.columns : 0
-        if (event.key === Qt.Key_Left)
+        const plain = event.modifiers === Qt.NoModifier
+        if (event.key === Qt.Key_Left || (plain && event.key === Qt.Key_H))
             step(-1)
-        else if (event.key === Qt.Key_Right)
+        else if (event.key === Qt.Key_Right || (plain && event.key === Qt.Key_L))
             step(1)
         else if (event.key === Qt.Key_Up || event.key === Qt.Key_Down) {
             const by = event.key === Qt.Key_Up ? -1 : 1

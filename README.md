@@ -14,12 +14,12 @@ A thin frame around your screen, panels that grow out of it, and colours taken f
 
 </div>
 
-Glazelia is an independently maintained GlazeWM-first derivative of [yasbelestia](https://github.com/AshbornXS/yasbelestia), originally created by [AshbornXS](https://github.com/AshbornXS), maintained by [prettycation](https://github.com/prettycation). It supports GlazeWM and Wiri, with automatic selection, and removes the built-in launcher.
+Glazelia is an independently maintained GlazeWM-first derivative of [yasbelestia](https://github.com/AshbornXS/yasbelestia), originally created by [AshbornXS](https://github.com/AshbornXS), maintained by [prettycation](https://github.com/prettycation). It supports GlazeWM, Wiri and LeopardWM with automatic selection and removes the built-in launcher.
 
 ## ✨ Features
 
 - 🖼️ **Frame** – four bars drawn as one frame with rounded inner corners, on the main screen or on every screen.
-- 🧩 **Workspaces** – [GlazeWM](https://github.com/glzr-io/glazewm) or [Wiri](https://github.com/jolionlands/wiri) workspaces as pills; the active one shows its
+- 🧩 **Workspaces** – [GlazeWM](https://github.com/glzr-io/glazewm), [Wiri](https://github.com/jolionlands/wiri) or [LeopardWM](https://github.com/jcardama/leopardwm) workspaces as pills. The active one shows its
   windows' icons. While no selected manager is connected, Windows' virtual desktops can be shown instead.
   The control above the workspaces indicates the focused container's split direction and opens controls for
   start, exit, reload, pause, horizontal/vertical splits, floating, fullscreen and editing GlazeWM's keybindings.
@@ -56,7 +56,7 @@ Glazelia is an independently maintained GlazeWM-first derivative of [yasbelestia
 ## 📦 Requirements
 
 - The latest [YASB 3.0 dev build](https://github.com/amnweb/yasb/releases/tag/dev) with DiskMonitor, LogitechMonitor and AlarmClock
-- GlazeWM or Wiri for tiling and workspaces (optional Windows virtual desktop fallback when disconnected)
+- GlazeWM, Wiri or LeopardWM for tiling and workspaces (optional Windows virtual desktop fallback when disconnected)
 - Fonts: [Rubik](https://fonts.google.com/specimen/Rubik) and [Material Symbols Rounded](https://fonts.google.com/icons),
   downloaded from Google's repositories and installed in Windows for your user on the first start, without
   administrator rights
@@ -64,6 +64,25 @@ Glazelia is an independently maintained GlazeWM-first derivative of [yasbelestia
 - matugen – `cargo install matugen` (looked up on the `PATH`, then in `~/.cargo/bin`)
 - Optional: Wallpaper Engine, tacky-borders, Claude Code signed in for the Claude card, and
   [PawnIO](https://pawnio.eu) for the temperatures, clocks and voltages (see below)
+
+### Optional Windows visual effects for LeopardWM
+
+You can leave both effects off and still switch workspaces and match border colours to your wallpaper.
+For smoother scrolling or a translucent overview, turn on the corresponding [Windows setting](https://support.microsoft.com/en-gb/accessibility/windows/make-it-easier-to-focus-on-tasks).
+
+| Windows | Settings path | For animated scrolling and centring | For a translucent overview |
+|---|---|---|---|
+| 11 | Settings → Accessibility → Visual effects | Animation effects | Transparency effects |
+| 10 | Settings → Ease of Access → Display | Show animations in Windows | Show transparency in Windows |
+
+- **If windows jump into place**, run `lwm doctor` and check the Motion line. If it reports that Windows
+  animation effects were off, check the setting above, run `lwm reload`, then run `lwm doctor` again.
+  If motion is full, check the scroll and layout durations under `[animation]` in `config.toml`.
+  LeopardWM may also skip animations on battery power or when energy saver is on.
+- **If the overview looks opaque**, enable transparency for Acrylic. Windows may show open windows behind the
+  cards. LeopardWM 0.4.7 has no separate wallpaper setting. For the lightest tint, set `background_opacity = 0`
+  under `[overview]` in `config.toml`, run `lwm reload` and reopen the overview. The `render = "live"` option
+  controls the window previews.
 
 ## 🚀 Install
 
@@ -119,7 +138,7 @@ To disable online lookups for both views, set `fetchOnline` to `false` in
 [`LyricsStore.qml`](widgets/Shared/LyricsStore.qml).
 
 Independently enable or disable the clock, meters, fifths and lyrics in
-[`FrameDesktop.qml`](widgets/FrameDesktop/FrameDesktop.qml). The overlay pauses while the hosting bar is hidden (including its fullscreen rule).
+[`FrameDesktop.qml`](widgets/FrameDesktop/FrameDesktop.qml). The overlay pauses when its hosting bar is hidden. Lowering the bar behind a fullscreen app leaves it running.
 If Python is absent or below 3.10, the WASAPI analyser and LX cache helper stay disabled until YASB reloads; the other components remain available.
 
 The official YASB 3 QML API currently exposes display bands rather than raw PCM or pitch-class/onset features. The original fifths analysis is retained until an upstream native interface can provide equivalent features without changing the visualization.
@@ -150,7 +169,7 @@ and offers the extras. The settings come in sections:
 - **Colours & wallpaper**: dark or light, the colour scheme, where the wallpapers come from, the picker's layout and
   YASB's transition.
 - **Apps & taskbar**: what the app bar holds and Windows' taskbar, shown, hiding itself or hidden while YASB runs.
-- **Workspaces**: window icons, empty workspaces and the optional virtual desktop fallback.
+- **Workspaces** lets you choose a window manager, hide empty workspaces and configure window icons and the virtual desktop fallback.
 - **General**: the screens the frame is on, how long notification pop-ups stay, the screen recorder and YASB's update
   check.
 - **Shortcuts**: the wallpapers, the session menu and the dashboard.
@@ -172,11 +191,80 @@ YASB's own addon CLI only checks the release version, so use the Utilities panel
 | Top edge, right end | Notes and tasks (click in the panel to type) |
 | Right edge, middle | Volume and brightness |
 | Right edge, bottom | Utilities |
-| `Alt+Shift+U` | Session menu |
-| `Alt+B` | Wallpaper picker, on the screen under the pointer |
+| `Alt+Shift+U` (GlazeWM) or `Alt+Shift+P` (Wiri and LeopardWM) | Session menu |
+| `Alt+B` | Wallpaper picker on the screen under the pointer |
 | Right-click a bar | Bar menu, with the welcome guide and what's new |
 
 The shortcuts change in the guide's settings, under Shortcuts, where the dashboard can have one too.
+
+### Fullscreen apps
+
+Glazelia keeps the frame visible during window animations and workspace changes. When the foreground app
+covers an entire screen, all four bars on that screen move behind it. They return when the app leaves
+fullscreen or loses focus to an ordinary window. This also works when the same window changes size.
+
+If you maintain your own `config.yaml`, keep `FrameWallpaperSync` on the top bar and set
+`hide_on_fullscreen: false`, `always_on_top: true` and `reserve_space: true` on all four bars.
+The wallpaper helper listens for window events and checks the visible bounds. This avoids false
+fullscreen notifications from Windows during transitions. Restart YASB after updating the helper.
+
+## Window managers
+
+Choose **Settings → Workspaces → Window manager**. **Auto** checks connected managers in order of preference
+(GlazeWM, Wiri, LeopardWM). While YASB is running, the panel remembers the last connected manager during reconnects.
+Run only one tiling manager at a time. You can enable **Virtual desktops** as a fallback.
+Turn on **Hide empty workspaces** to show only the active workspace and workspaces with windows.
+
+### Switching managers and restoring the last choice
+
+The **Switch to** buttons in the top-left menu and **Start** for LeopardWM use PowerShell 7
+(`pwsh.exe` on PATH) and `%USERPROFILE%\Documents\Scripts\Switch-WindowManager.ps1` from
+[dotfiles PR #21](https://github.com/prettycation/dotfiles/pull/21). You can also start a manager yourself and let **Auto** connect.
+
+To restore your choice at sign-in, run the same script without arguments from your login task.
+The dotfiles startup script already does this. It keeps any running manager. Otherwise, an explicit
+selection in Settings takes priority. In **Auto**, the script tries the last successful menu switch
+before falling back to the first available manager. A temporary fallback preserves your saved choice.
+
+### LeopardWM integration (v0.4.7)
+
+Put `leopardwm.exe` and `lwm.exe` on PATH. Select **LeopardWM** or leave **Auto** on.
+The switch script checks that `%APPDATA%\leopardwm\config\config.toml` is readable before stopping the current manager.
+If you place `shortcuts.ahk` beside it, the script validates and starts it with
+`%ProgramFiles%\AutoHotkey\v2\AutoHotkey64.exe`. Standard user permissions work for ordinary windows.
+Windows can [block simulated input to elevated applications](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-sendinput#remarks).
+
+See [Windows visual effects](#optional-windows-visual-effects-for-leopardwm) for scrolling and overview settings.
+
+When LeopardWM is connected and selected, Glazelia uses the primary screen's wallpaper to colour the focused window's border.
+With `active_border = true` in `[appearance]`, Glazelia updates the existing six-digit `active_border_color` in
+`%APPDATA%\leopardwm\config\config.toml` and runs `lwm reload` if the colour changes.
+
+### Wiri integration (v0.3.1)
+
+Put `wiri.exe` and `wiri-ctl.exe` on PATH. Select **Wiri** or leave **Auto** on.
+The existing widget names `FrameGlazeWM` and `FrameGlazeWMControl` are kept for configuration compatibility.
+
+The Wiri control panel supports launching, graceful exit, reload, overview, floating, fullscreen, preset width,
+centring and tab layout. Workspace switching uses exact workspace IDs, including on secondary displays.
+The event store and native icon integration are adapted from [yasb-wiri](https://github.com/prettycation/yasb-wiri)
+(MIT). There is no extra widget to install.
+
+If a screen's friendly name differs from Wiri's Win32 device name, set `wiriOutputName: "DISPLAY2"` on that
+workspace widget instance. Use the actual output returned by `wiri-ctl workspaces`. Glazelia leaves the screen
+unassigned when several displays match.
+
+Wiri defaults to Alt+B for wallpapers and Alt+Shift+P for the session menu. You can edit these independently of
+the GlazeWM shortcuts. Leave Alt+B unbound in Wiri itself to let Glazelia handle it. Alt+Shift+U remains available
+for Wiri workspace movement. The old Alt+Shift+B default migrates once. Other custom shortcuts stay unchanged.
+
+Optional wallpaper-driven Wiri colours are **off by default**. To opt in, add the following after your layout in Wiri's config and enable **Wiri wallpaper colours** under Colours & wallpaper.
+
+```kdl
+include optional=true "glazelia-colours.kdl"
+```
+
+The theme writes only the generated include next to the actual Wiri config (or `WIRI_CONFIG` / `NIRI_CONFIG`). It changes focus-ring, tab-indicator and insert-hint colours. Your native border settings, widths and spacing stay intact. Turning the setting off clears only the managed include and restores your own layout colours. Tacky-borders continues to work independently.
 
 ## 🌄 Wallpapers
 
@@ -190,8 +278,9 @@ also in the picker. Or set
 | `folders` | Pictures in `folders` (your Pictures folder when empty) |
 | `wallpaperengine` | The Wallpaper Engine playlist named in `playlist` (`YASB`; every wallpaper until it exists) |
 
-Arrows or the wheel move, Enter or a click on the picked one sets it, F or a right-click makes it a favourite, F2
-renames and Delete (twice) moves your own picture files to the Recycle Bin. The globe searches Wallhaven (safe for
+Use the arrow keys or the wheel to browse. Outside text fields, `H` and `L` also move left and right.
+Press Enter or click the selected picture to set it. Press F or right-click to mark it as a favourite.
+F2 renames it and pressing Delete twice moves your own picture files to the Recycle Bin. The globe searches Wallhaven (safe for
 work only), with filters for category, sorting, ratio and smallest size under the tune button; a picture you set or save
 goes to a `Wallhaven` folder in the wallpaper folder.
 
@@ -270,19 +359,3 @@ Each widget's options are the properties at the top of its QML file.
 ## 📄 License
 
 Distributed under the MIT License. The original copyright notice (Copyright (c) 2026 AshbornXS) and license are retained in [LICENSE](LICENSE). Incorporated third-party licenses are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
-
-### Wiri integration (v0.3.1)
-
-Install Wiri with its `wiri.exe` and `wiri-ctl.exe` on PATH. In **Settings → Workspaces** choose Auto (default), Wiri, or GlazeWM. Auto selects the connected manager, preferring GlazeWM if both answer. If both are installed and neither is connected, the panel retains the last connected manager as its restart target. Do not run two tiling managers together. Windows virtual desktops remain the fallback. The existing widget names `FrameGlazeWM` and `FrameGlazeWMControl` are kept for configuration compatibility.
-
-The Wiri control panel supports launching, graceful exit, reload, overview, floating, fullscreen, preset width, centering and tab layout. Workspace switching uses exact workspace IDs, including on secondary displays. The event store and native icon integration are adapted from [yasb-wiri](https://github.com/prettycation/yasb-wiri) (MIT); there is no extra widget to install. If a multi-monitor friendly name differs from Wiri's Win32 device name, set `wiriOutputName: "DISPLAY2"` on the corresponding workspace widget instance (use the actual output returned by `wiri-ctl workspaces`). No monitor is guessed on ambiguous multi-display setups.
-
-Wiri defaults to Alt+B for wallpapers and Alt+Shift+P for the session menu, separately editable from the GlazeWM shortcuts. Leave Alt+B unbound in Wiri itself; Alt+Shift+U remains available for Wiri workspace movement. Existing saved Wiri wallpaper defaults of Alt+Shift+B migrate once; other custom shortcuts remain unchanged.
-
-Optional wallpaper-driven Wiri colours are **off by default**. To opt in, add the following after your layout in Wiri's config and enable **Wiri wallpaper colours** under Colours & wallpaper:
-
-```kdl
-include optional=true "glazelia-colours.kdl"
-```
-
-The theme writes only the generated include next to the actual Wiri config (or `WIRI_CONFIG` / `NIRI_CONFIG`). It changes focus-ring, tab-indicator and insert-hint colours, not native border enablement, widths or spacing. Turning the setting off clears only the managed include and restores your own layout colours. Tacky-borders continues to work independently.

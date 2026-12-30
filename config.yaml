@@ -8,6 +8,8 @@ bars:
   # borders' thickness matches frameWidth in frame.qml. Widgets with a popout show it in a panel
   # that grows out of the bar on hover (layouts/Popout.qml). Hotkeys act on one screen, and notification cards,
   # the volume pop-up and the wallpaper colours come from the main screen only, so nothing happens twice.
+  # FrameWallpaperSync handles fullscreen on the affected monitor. Shell notifications can also
+  # fire for a window manager's transition, so keep hide_on_fullscreen off on all four bars.
   frame-left:
     layout: frame
     screens:
@@ -15,7 +17,7 @@ bars:
     edge: left
     thickness: 48
     always_on_top: true
-    hide_on_fullscreen: true
+    hide_on_fullscreen: false
     reserve_space: true
     widgets:
       left:
@@ -37,7 +39,7 @@ bars:
     edge: top
     thickness: 10
     always_on_top: true
-    hide_on_fullscreen: true
+    hide_on_fullscreen: false
     reserve_space: true
     widgets:
       # These take no room: hovering this bar's middle grows the dashboard down out of it; the wallpaper sync
@@ -59,7 +61,7 @@ bars:
     edge: right
     thickness: 10
     always_on_top: true
-    hide_on_fullscreen: true
+    hide_on_fullscreen: false
     reserve_space: true
     widgets:
       # Caelestia's right-hand panels, each grown out of this bar: new notifications pop out of its upper end,
@@ -79,7 +81,7 @@ bars:
     edge: bottom
     thickness: 10
     always_on_top: true
-    hide_on_fullscreen: true
+    hide_on_fullscreen: false
     reserve_space: true
     widgets:
       center: []

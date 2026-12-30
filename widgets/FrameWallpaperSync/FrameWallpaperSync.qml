@@ -118,6 +118,22 @@ Item {
             watch.run()
     }
 
+    // The workspace stream can connect after the first palette was generated.
+    // Reuse that palette on connect or manager switch, without rerunning matugen.
+    Process {
+        id: borderSync
+        command: ["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File",
+            decodeURIComponent(Qt.resolvedUrl("../../matugen/leopard-colours.ps1").toString().replace("file:///", "")),
+            "-Cli", WindowManagerStore.leopardCli]
+        onFailed: console.warn("LeopardWM border sync failed:", error)
+    }
+
+    Timer {
+        interval: 250
+        running: sync.primary && !!WindowManagerStore.leopardCli && !generate.running
+        onTriggered: borderSync.run()
+    }
+
     Process {
         id: generate
 

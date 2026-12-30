@@ -2,14 +2,12 @@ pragma Singleton
 import QtQuick
 import Yasb
 import "State.js" as State
-import "../../FrameWelcome"
 
 QtObject {
     id: root
 
     property var state: State.initial()
-    readonly property bool enabled: !!ThemeSettings.check.data?.wiri
-    readonly property bool connected: enabled && stream.running && state.gotWorkspaces && state.gotWindows
+    readonly property bool connected: stream.running && state.gotWorkspaces && state.gotWindows
     readonly property string lastError: actionError || streamError
     property string streamError: ""
     property string actionError: ""
@@ -74,9 +72,7 @@ QtObject {
                   "workspaces_changed,windows_changed,workspace_activated,workspace_active_window_changed,workspace_urgency_changed,window_opened_or_changed,window_closed,window_focus_changed,window_urgency_changed,overview_opened_or_closed,config_loaded"]
         format: "jsonLines"
         encoding: "utf-8"
-        // Persistent subscription: YASB schedules another run after exit.
-        interval: 2000
-        active: root.enabled
+        // WindowManagerStore starts and reconnects this stream after discovery.
         onReceived: value => {
             root.streamError = ""
             root.state = State.reduce(root.state, value)
