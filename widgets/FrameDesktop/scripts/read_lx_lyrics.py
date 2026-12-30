@@ -50,31 +50,41 @@ def active_song(db, folder):
         return None
 
 
+def timed_text(text):
+    if not isinstance(text, str) or not text:
+        return ""
+    stamp = r"(?m)^\s*\[\d+:\d+"
+    if re.search(stamp, text):
+        return text
+    try:
+        decoded = base64.b64decode(text, validate=True).decode("utf-8-sig")
+    except ValueError:
+        return ""
+    return decoded if re.search(stamp, decoded) else ""
+
+
 def timed_lyric(db, track_id):
     rows = db.execute(
         """
-        SELECT text FROM lyric WHERE source = 'raw' AND type IN ('lxlyric', 'lyric')
-            AND (id = ? OR id IN (SELECT id FROM music_info_other_source WHERE source_id = ?))
-        ORDER BY id != ?, type != 'lxlyric'
+        SELECT l.text, r.text AS romanization FROM lyric AS l
+        LEFT JOIN lyric AS r ON r.id = l.id AND r.source = 'raw' AND r.type = 'rlyric'
+        WHERE l.source = 'raw' AND l.type IN ('lxlyric', 'lyric')
+            AND (l.id = ? OR l.id IN (SELECT id FROM music_info_other_source WHERE source_id = ?))
+        ORDER BY l.id != ?, l.type != 'lxlyric'
         """,
         (track_id, track_id, track_id),
     )
     for row in rows:
-        text = row["text"]
-        if not re.search(r"(?m)^\s*\[\d+:\d+", text):
-            try:
-                text = base64.b64decode(text, validate=True).decode("utf-8-sig")
-            except (ValueError, UnicodeError):
-                continue
-        if re.search(r"(?m)^\s*\[\d+:\d+", text):
-            return text
-    return ""
+        text = timed_text(row["text"])
+        if text:
+            return {"lyric": text, "romanization": timed_text(row["romanization"])}
+    return {}
 
 
 def lookup(folder, title, artist, duration):
     path = folder / "lx.data.db"
     if not path.is_file():
-        return ""
+        return {}
     with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=1)) as db:
         db.row_factory = sqlite3.Row
         song = active_song(db, folder)
@@ -90,7 +100,7 @@ def lookup(folder, title, artist, duration):
             ids = {row["id"] for row in rows if matches(row, title, artist, duration)}
             if len(ids) == 1:
                 return timed_lyric(db, ids.pop())
-        return ""
+        return {}
 
 
 if __name__ == "__main__":
@@ -99,5 +109,5 @@ if __name__ == "__main__":
     try:
         lyric = lookup(folder, title, artist, float(duration))
     except (OSError, ValueError, sqlite3.Error):
-        lyric = ""
-    print(json.dumps({"lyric": lyric}))
+        lyric = {}
+    print(json.dumps(lyric or {"lyric": "", "romanization": ""}))

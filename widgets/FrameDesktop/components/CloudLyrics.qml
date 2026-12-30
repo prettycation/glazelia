@@ -91,8 +91,11 @@ Item {
                         required property int index
                         required property var modelData
                         readonly property real age: scene.position - modelData.start
-                        readonly property real colorMix: scene.ramp(age / .13) * (1 - release)
-                        readonly property real release: scene.ramp((scene.position - modelData.end) / .36)
+                        readonly property real unitDuration: Math.max(.04, modelData.end - modelData.start)
+                        readonly property real attack: modelData.estimated ? Math.min(.13, unitDuration * .6) : .13
+                        readonly property real decay: modelData.estimated ? Math.min(.36, unitDuration * 1.2) : .36
+                        readonly property real colorMix: scene.ramp(age / attack) * (1 - release)
+                        readonly property real release: scene.ramp((scene.position - modelData.end) / decay)
                         readonly property real enter: scene.ramp((age + .15) / .18)
                         readonly property real weight: enter * (1 - release)
                         width: metrics.advanceWidth(modelData.text) + (modelData.joined ? 0 : 4)

@@ -297,46 +297,26 @@ Item {
         return found
     }
 
-    // How many characters of a line are sung at a time, fractional for the letter being sung. Word marks give it
-    // exactly; otherwise the line fills at a singing pace (charSeconds a letter) within its time
-    property real charSeconds: 0.11
-
-    function sungChars(index: int, at: real): real {
+    // Advance at whole unit boundaries, even after a backward seek.
+    function sungChars(index: int, at: real): int {
         const line = lyrics[index]
         if (!line || line.time < 0)
             return 0
-        const length = line.text.length
-        const marks = line.marks ?? []
-        if (marks.length > 0) {
-            let chars = 0
-            for (let i = 0; i < marks.length; i++) {
-                const mark = marks[i], next = marks[i + 1]
-                if (at < mark.time)
-                    break
-                const end = next ? next.offset : length
-                const span = next ? Math.max(0.05, next.time - mark.time) : Math.max(0.3, (end - mark.offset) * charSeconds)
-                chars = mark.offset + (end - mark.offset) * Math.min(1, (at - mark.time) / span)
-            }
-            return chars
+        const marks = line.marks
+        for (let i = 0; i < marks.length; i++) {
+            if (at < marks[i].time)
+                return i ? marks[i].offset : 0
         }
-        const next = lyrics[index + 1]
-        const gap = next && next.time >= 0 ? next.time - line.time : 4
-        const span = Math.max(0.6, Math.min(gap * 0.9, length * charSeconds))
-        return length * Math.max(0, Math.min(1, (at - line.time) / span))
+        return marks.length ? line.text.length : 0
     }
 
     function escapeHtml(text: string): string {
         return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
     }
 
-    // A line as rich text: the sung part in the accent, the letter being sung fading into it, the rest dim
-    function karaoke(text: string, chars: real, lit: color, dim: color): string {
-        const whole = Math.floor(chars)
-        const edge = text.charAt(whole)
-        const tint = Qt.tint(dim, Qt.alpha(lit, chars - whole))
-        return `<span style="color:${lit}">${escapeHtml(text.slice(0, whole))}</span>`
-            + (edge ? `<span style="color:${tint}">${escapeHtml(edge)}</span>` : "")
-            + `<span style="color:${dim}">${escapeHtml(text.slice(whole + 1))}</span>`
+    function karaoke(text: string, chars: int, lit: color, dim: color): string {
+        return `<span style="color:${lit}">${escapeHtml(text.slice(0, chars))}</span>`
+            + `<span style="color:${dim}">${escapeHtml(text.slice(chars))}</span>`
     }
 
     // Claude's plan limits from Claude Code's sign-in, through the amnweb.claudeusage addon's script, claude-usage.ps1 (it asks

@@ -5,6 +5,7 @@ import QtQuick
 import Yasb
 import "LyricsMatch.js" as Match
 import "LyricsTtml.js" as Ttml
+import "LyricsTiming.js" as Timing
 
 QtObject {
     id: store
@@ -35,11 +36,11 @@ QtObject {
     readonly property string leadArtist: target.artists[0] || ""
     readonly property string query: encodeURIComponent((target.title + " " + leadArtist).trim())
     readonly property string state: lookupPending ? "loading" : dashboardLines.length ? "ready" : "none"
-    readonly property var dashboardLines: lines.length ? lines.map(line => {
-        const units = line.timedUnits?.length ? line.timedUnits : line.characterUnits
+    readonly property var displayLines: Timing.prepare(lines, romanizationLines, duration)
+    readonly property var dashboardLines: displayLines.length ? displayLines.map(line => {
         let words = ""
         const marks = []
-        for (const unit of units ?? []) {
+        for (const unit of line.units) {
             marks.push({ time: line.at + unit.start, offset: words.length })
             words += unit.text
         }
@@ -97,8 +98,12 @@ QtObject {
             const times = /\[(\d+):(\d+(?:[.:]\d+)?)\]/g
             const unitPattern = /<(\d+),(\d+)(?:,\d+)?>([^<]*)/g
             const timedUnits = []
+            let partialTiming = false
+            let openEnd = false
             let chunk
             while ((chunk = unitPattern.exec(tags[2])) !== null) {
+                if (!timedUnits.length && tags[2].slice(0, chunk.index).trim())
+                    partialTiming = true
                 timedUnits.push({
                     text: chunk[3],
                     start: Number(chunk[1]) / 1000,
@@ -120,7 +125,9 @@ QtObject {
                     const previous = enhancedUnits[enhancedUnits.length - 1]
                     if (previous)
                         previous.end = Math.max(previous.start, start)
-                    if (chunk[3].length)
+                    // A later stamp closes the previous token. The last 350 ms may be provisional.
+                    openEnd = chunk[3].length > 0
+                    if (openEnd)
                         enhancedUnits.push({ text: chunk[3], start, end: start + 0.35 })
                 }
             }
@@ -141,15 +148,23 @@ QtObject {
                     cursor = endMarkers.lastIndex
                     start = end
                 }
-                if (bracketTimed && tags[2].slice(cursor).trim())
+                if (bracketTimed && tags[2].slice(cursor).trim()) {
+                    openEnd = true
                     enhancedUnits.push({ text: tags[2].slice(cursor), start, end: start + .35 })
+                }
             }
             const words = timedUnits.length
                 ? timedUnits.map(unit => unit.text).join("").trim()
                 : tags[2].replace(/<\d+:\d+(?:[.:]\d+)?>/g, "").replace(bracketTimed ? endMarkers : /$^/, "").trim()
             let stamp
             while ((stamp = times.exec(tags[1])) !== null) {
-                result.push({ at: Number(stamp[1]) * 60 + Number(stamp[2].replace(":", ".")) + offset, words, timedUnits, characterUnits: enhancedUnits })
+                const at = Number(stamp[1]) * 60 + Number(stamp[2].replace(":", ".")) + offset
+                const line = { at, words, timedUnits, characterUnits: enhancedUnits }
+                if (openEnd && enhancedUnits.length === 1)
+                    line.openEnd = true
+                if (partialTiming && timedUnits.length === 1)
+                    line.partialTiming = true
+                result.push(line)
                 if (bracketTimed)
                     break
             }
@@ -266,15 +281,27 @@ QtObject {
             // seconds relative to the row, including spaces between tokens.
             const tokens = /\((\d+),(\d+),\d+\)([\s\S]*?)(?=\(\d+,\d+,\d+\)|$)/g
             const timedUnits = []
+            let partialTiming = false
             let token
             while ((token = tokens.exec(row)) !== null) {
+                if (!timedUnits.length && row.slice(header[0].length, token.index).trim())
+                    partialTiming = true
                 const start = (Number(token[1]) - at) / 1000
                 if (token[3] && start >= 0)
                     timedUnits.push({ text: token[3], start, end: start + Number(token[2]) / 1000 })
             }
             const words = timedUnits.map(unit => unit.text).join("").trim()
-            if (words)
-                found.push({ at: at / 1000, words, timedUnits, characterUnits: [] })
+            if (words) {
+                const line = { at: at / 1000, words, timedUnits, characterUnits: [] }
+                if (timedUnits.length === 1) {
+                    if (partialTiming)
+                        line.partialTiming = true
+                    const duration = Number(header[2]) / 1000
+                    if (duration > 0 && duration < timedUnits[0].end)
+                        line.cueDuration = duration
+                }
+                found.push(line)
+            }
         }
         return sortedLines(found)
     }
@@ -523,7 +550,7 @@ QtObject {
             }
             store.readJson("https://m.kuwo.cn/newh5/singles/songinfoandlrc?musicId=" + match.id, lyric => {
                 const found = Match.list(lyric?.data?.lrclist).filter(Boolean).map(line => ({
-                    at: Number(line.time), words: store.unescapeText(String(line.lineLyric || "")),
+                    at: Number(line.time), words: store.unescapeText(String(line.lineLyric || "")).trim(),
                     timedUnits: [], characterUnits: []
                 })).filter(line => Number.isFinite(line.at))
                 store.finish(found.some(line => line.words.trim()) ? store.sortedLines(found) : [])
@@ -531,9 +558,10 @@ QtObject {
         })
     }
 
-    function resolveCache(text: string) {
+    function resolveCache(text: string, romanization: string) {
         const found = parseLrc(text)
         if (found.some(line => line.words.length > 0)) {
+            romanizationLines = parseLrc(romanization)
             finish(found)
         } else if (retryLocalCache) {
             // Session metadata can arrive before LX has written the new track's lyric to its cache.
@@ -552,8 +580,8 @@ QtObject {
         command: ["python.exe", "-I", script, store.title, store.artist, String(store.duration)]
         format: "json"
         timeout: 3000
-        onFinished: if (trackKey !== "" && trackKey === store.trackKey) store.resolveCache(data?.lyric || "")
-        onFailed: if (trackKey !== "" && trackKey === store.trackKey) store.resolveCache("")
+        onFinished: if (trackKey !== "" && trackKey === store.trackKey) store.resolveCache(data?.lyric || "", data?.romanization || "")
+        onFailed: if (trackKey !== "" && trackKey === store.trackKey) store.resolveCache("", "")
     }
 
     readonly property Timer lookup: Timer {

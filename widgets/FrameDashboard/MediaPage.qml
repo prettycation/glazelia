@@ -507,8 +507,7 @@ Item {
             }
         }
 
-        // The lyrics, from lrclib.net. Synced ones scroll to the line being sung, which grows, glows with
-        // the music's bass and fills letter by letter; the others shrink, fade and blur with distance.
+        // Synced lyrics follow the shared timing. The active line grows and glows with the bass.
         // Click a synced line to jump to it
         Card {
             id: lyricsCard
@@ -592,8 +591,8 @@ Item {
                             readonly property bool current: index === dashboard.lyricIndex
                             readonly property int distance: synced && dashboard.lyricIndex >= 0
                                 ? Math.abs(index - dashboard.lyricIndex) : 0
-                            // Whole letters, so the line is rebuilt as each letter lands, not on every frame
-                            readonly property int sung: current ? Math.floor(dashboard.sungChars(index, dashboard.lyricTime)) : 0
+                            // Rebuild rich text only when the highlighted unit changes.
+                            readonly property int sung: current ? dashboard.sungChars(index, dashboard.lyricTime) : 0
 
                             // Narrower than the column, so the grown current line still fits
                             anchors.horizontalCenter: parent.horizontalCenter
