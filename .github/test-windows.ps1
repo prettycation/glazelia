@@ -411,6 +411,10 @@ window_rules:
                 return
             const lines = LyricsStore.parseLrc("[offset:100]\n[00:01.00]<00:01.00>one<00:01.40>two\n[00:03.00]three")
             const display = Timing.prepare(lines, [], 6)
+            const cues = LyricsStore.parseLrc("[00:01]<00:01>A B C D\n[00:03]A B C D[00:03.5]\n[00:05]<0,500>A B C D")
+            const estimated = Timing.prepare(cues, [], 8)
+            const yrc = LyricsStore.parseYrc("[1000,600](1000,1000,0)A B C D")
+            const single = Timing.prepare(yrc, [], 6)[0]
             const track = LyricsStore.neteaseTracks({
                 lrc: { lyric: "[00:03]fallback" },
                 yrc: { lyric: "[3000,2500](3000,1000,0)one (4100,1400,0)two" }
@@ -427,6 +431,10 @@ window_rules:
                     && lines[0].characterUnits.length === 2 && lines[0].words === "onetwo"
                     && !display[0].estimated && display[0].units.length === 2
                     && display[1].estimated && display[1].units[0].end > 0
+                    && LyricsStore.wordTimed(cues) && cues[0].characterUnits[0].end === .35
+                    && estimated.length === 3 && estimated.every(line => line.estimated && line.units.length === 4)
+                    && estimated[0].units[3].end > .35 && estimated[1].units[3].end === .5
+                    && estimated[2].units[3].end === .5 && single.estimated && single.units[3].end === .6
                     && track?.lines[0]?.words === "one two"
                     && Math.abs(track.lines[0].timedUnits[1]?.start - 1.1) < .001
             }))

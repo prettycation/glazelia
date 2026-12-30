@@ -98,8 +98,12 @@ QtObject {
             const times = /\[(\d+):(\d+(?:[.:]\d+)?)\]/g
             const unitPattern = /<(\d+),(\d+)(?:,\d+)?>([^<]*)/g
             const timedUnits = []
+            let partialTiming = false
+            let openEnd = false
             let chunk
             while ((chunk = unitPattern.exec(tags[2])) !== null) {
+                if (!timedUnits.length && tags[2].slice(0, chunk.index).trim())
+                    partialTiming = true
                 timedUnits.push({
                     text: chunk[3],
                     start: Number(chunk[1]) / 1000,
@@ -121,7 +125,9 @@ QtObject {
                     const previous = enhancedUnits[enhancedUnits.length - 1]
                     if (previous)
                         previous.end = Math.max(previous.start, start)
-                    if (chunk[3].length)
+                    // A later stamp closes the previous token. The last 350 ms may be provisional.
+                    openEnd = chunk[3].length > 0
+                    if (openEnd)
                         enhancedUnits.push({ text: chunk[3], start, end: start + 0.35 })
                 }
             }
@@ -142,15 +148,23 @@ QtObject {
                     cursor = endMarkers.lastIndex
                     start = end
                 }
-                if (bracketTimed && tags[2].slice(cursor).trim())
+                if (bracketTimed && tags[2].slice(cursor).trim()) {
+                    openEnd = true
                     enhancedUnits.push({ text: tags[2].slice(cursor), start, end: start + .35 })
+                }
             }
             const words = timedUnits.length
                 ? timedUnits.map(unit => unit.text).join("").trim()
                 : tags[2].replace(/<\d+:\d+(?:[.:]\d+)?>/g, "").replace(bracketTimed ? endMarkers : /$^/, "").trim()
             let stamp
             while ((stamp = times.exec(tags[1])) !== null) {
-                result.push({ at: Number(stamp[1]) * 60 + Number(stamp[2].replace(":", ".")) + offset, words, timedUnits, characterUnits: enhancedUnits })
+                const at = Number(stamp[1]) * 60 + Number(stamp[2].replace(":", ".")) + offset
+                const line = { at, words, timedUnits, characterUnits: enhancedUnits }
+                if (openEnd && enhancedUnits.length === 1)
+                    line.openEnd = true
+                if (partialTiming && timedUnits.length === 1)
+                    line.partialTiming = true
+                result.push(line)
                 if (bracketTimed)
                     break
             }
@@ -267,15 +281,27 @@ QtObject {
             // seconds relative to the row, including spaces between tokens.
             const tokens = /\((\d+),(\d+),\d+\)([\s\S]*?)(?=\(\d+,\d+,\d+\)|$)/g
             const timedUnits = []
+            let partialTiming = false
             let token
             while ((token = tokens.exec(row)) !== null) {
+                if (!timedUnits.length && row.slice(header[0].length, token.index).trim())
+                    partialTiming = true
                 const start = (Number(token[1]) - at) / 1000
                 if (token[3] && start >= 0)
                     timedUnits.push({ text: token[3], start, end: start + Number(token[2]) / 1000 })
             }
             const words = timedUnits.map(unit => unit.text).join("").trim()
-            if (words)
-                found.push({ at: at / 1000, words, timedUnits, characterUnits: [] })
+            if (words) {
+                const line = { at: at / 1000, words, timedUnits, characterUnits: [] }
+                if (timedUnits.length === 1) {
+                    if (partialTiming)
+                        line.partialTiming = true
+                    const duration = Number(header[2]) / 1000
+                    if (duration > 0 && duration < timedUnits[0].end)
+                        line.cueDuration = duration
+                }
+                found.push(line)
+            }
         }
         return sortedLines(found)
     }
