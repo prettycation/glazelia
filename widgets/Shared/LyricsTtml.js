@@ -28,6 +28,8 @@ function parseTtml(text) {
     const stack = [{}]
     const tokens = /<([^<>]*)>|([^<]+)/g
     let line = null
+    let paragraphEnd = 0
+    let untimedText = false
     let token
     while ((token = tokens.exec(text)) !== null) {
         const parent = stack[stack.length - 1]
@@ -36,6 +38,8 @@ function parseTtml(text) {
                 continue
             const value = decode(token[2])
             const units = line.timedUnits
+            if (!parent.unit && value.trim())
+                untimedText = true
             // A space between two spans belongs to the previous word. Keep an untimed prefix too.
             if (parent.unit && !parent.unit.text) {
                 parent.unit.text = units.length ? "" : line.words
@@ -58,6 +62,12 @@ function parseTtml(text) {
                 return []
             if (kind === "p" && line) {
                 line.words = line.words.trim()
+                if (line.timedUnits.length === 1) {
+                    if (untimedText)
+                        line.partialTiming = true
+                    if (paragraphEnd > line.at && paragraphEnd < line.end)
+                        line.cueDuration = paragraphEnd - line.at
+                }
                 if (line.words)
                     lines.push(line)
                 line = null
@@ -76,6 +86,8 @@ function parseTtml(text) {
         if (kind === "p" && Number.isFinite(at)) {
             const end = seconds(/\bend\s*=\s*["']([^"']+)["']/.exec(tag)?.[1])
             line = { at, end: end > at ? end : at, words: "", timedUnits: [], characterUnits: [] }
+            paragraphEnd = line.end
+            untimedText = false
         } else if (kind === "span" && line && at >= line.at) {
             const end = seconds(/\bend\s*=\s*["']([^"']+)["']/.exec(tag)?.[1])
             if (Number.isFinite(end) && end > at) {

@@ -82,6 +82,64 @@ test('malformed or truncated TTML cannot replace usable timed lines', () => {
 const timing = load('LyricsTiming.js')
 const desktop = load('../FrameDesktop/components/CloudLyricsLayout.js')
 
+test('a full-line block uses the same estimates as a plain cue and keeps its end as a limit', () => {
+    const words = 'A B C D'
+    const unit = { text: words, start: 0, end: 1 }
+    const [plain] = timing.prepare([{ at: 1, words, span: 1 }], [], 8)
+    for (const key of ['timedUnits', 'characterUnits']) {
+        const row = { at: 1, words, span: 3, [key]: [unit] }
+        const before = structuredClone(row)
+        const [line] = timing.prepare([row], [], 8)
+        assert.equal(line.estimated, true)
+        assert.deepEqual(line.units, plain.units)
+        assert.equal(line.units.length, 4)
+        assert.ok(line.units[1].start < .25)
+        assert.equal(line.units.at(-1).end, 1)
+        assert.equal(timing.prepare([{ ...row, span: .5 }], [], 8)[0].units.at(-1).end, .5)
+        assert.equal(timing.prepare([row], [], 1.75)[0].units.at(-1).end, .75)
+        assert.deepEqual(row, before)
+    }
+})
+
+test('a provisional tail is ignored only for a complete cue without internal timing', () => {
+    const words = 'A B C D'
+    const unit = { text: words, start: 0, end: .35 }
+    const row = { at: 1, words, span: 2, characterUnits: [unit] }
+    const show = extra => timing.prepare([{ ...row, ...extra }], [], 5)[0]
+    assert.equal(show({}).units.at(-1).end, .35)
+    assert.ok(show({ openEnd: true }).units.at(-1).end > .35)
+    assert.equal(show({ openEnd: true, span: .2 }).units.at(-1).end, .2)
+    for (const text of ['one', 'きょ', '👩‍💻', '甲']) {
+        assert.equal(show({ words: text, characterUnits: [{ ...unit, text }] }).estimated, false)
+    }
+    for (const change of [{ start: .01 }, { text: 'A B' }, { end: 0 }]) {
+        assert.equal(show({ characterUnits: [{ ...unit, ...change }] }).estimated, false)
+    }
+    const pair = [{ ...unit, text: 'A B ' }, { text: 'C D', start: .42, end: 1 }]
+    const supplied = show({ characterUnits: pair })
+    assert.equal(supplied.estimated, false)
+    assert.equal(supplied.units[2].start, .42)
+})
+
+test('TTML distinguishes a full span from a partial one before merging untimed text', () => {
+    const show = text => {
+        const rows = ttml.parseTtml('<p begin="1" end="1.5">' + text + '</p>')
+        const before = JSON.stringify(rows)
+        const [line] = timing.prepare(rows, [], 7)
+        assert.equal(JSON.stringify(rows), before)
+        return line
+    }
+    const span = '<span begin="1" end="2">A <span>B</span> C</span>'
+    const full = show(' ' + span + ' <span ttm:role="x-translation">ignore</span>')
+    assert.equal(full.estimated, true)
+    assert.equal(full.units.at(-1).end, .5)
+    for (const text of ['D ' + span, span + ' D', span + '<span> D</span>']) {
+        const line = show(text)
+        assert.equal(line.estimated, false)
+        assert.equal(line.units.at(-1).end, 1)
+    }
+})
+
 test('mixed tracks preserve provider timing, including late upgrades, without writing estimates back', () => {
     const timedUnits = [{ text: 'xy', start: .2, end: .7 }]
     const characterUnits = [{ text: 'ab', start: .1, end: .2 }]
@@ -185,6 +243,33 @@ function testModel(bias) {
     const rows = Array.from({ length: 12 }, () => Array(33).fill(0))
     return timing.parseModel(JSON.stringify([bias, ...rows]))
 }
+
+test('refine a full-line cue without passing the cue, next line or track end', () => {
+    const words = 'A B C D'
+    const row = { at: 1, words, span: 2, timedUnits: [{ text: words, start: 0, end: 1 }] }
+    const model = testModel(32)
+    for (const [extra, duration, limit] of [[{}, 5, 1], [{ span: .75 }, 5, .75],
+            [{ cueDuration: .6 }, 5, .6], [{}, 1.5, .5]]) {
+        const cue = { ...row, ...extra }
+        const before = structuredClone(cue)
+        const [original] = timing.prepare([cue], [], duration)
+        const [line] = timing.prepare([cue], [], duration, model)
+        const [plain] = timing.prepare([{ at: 1, words, span: limit }], [], duration, model)
+        assert.deepEqual(line, plain)
+        assert.ok(line.estimated)
+        assert.ok(line.units[1].start > original.units[1].start)
+        assert.equal(line.units.at(-1).end, limit)
+        for (const unit of line.units)
+            assert.ok(unit.end > unit.start)
+        assert.deepEqual(cue, before)
+    }
+    const pair = { ...row, timedUnits: [
+        { text: 'A B ', start: 0, end: .42 }, { text: 'C D', start: .42, end: 1 }
+    ] }
+    const supplied = timing.prepare([pair], [], 5)
+    assert.equal(supplied[0].estimated, false)
+    assert.deepEqual(timing.prepare([pair], [], 5, model), supplied)
+})
 
 test('a missing or invalid model falls back to the original timeline', () => {
     const lines = [{ at: 0, words: '甲乙丙丁', span: 2 }]

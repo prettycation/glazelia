@@ -111,7 +111,9 @@ The lyrics appear as staggered phrases with short guide marks and a timed highli
 The desktop and dashboard share the same timing. When a line has no word timestamps,
 Glazelia estimates them from nearby lines, punctuation and syllables. A matching romanization
 track helps estimate Japanese kanji readings. Long gaps and held notes can still be inaccurate.
-Provider timestamps take priority, and estimates stay out of the lyrics cache.
+Provider word boundaries take priority. A single block covering the whole line from its
+start still uses the estimate for multiple words, capped at the supplied end time.
+Estimates stay out of the lyrics cache.
 You can also [train and test a small local model](tools/lyrics/README.md) to refine
 the estimates. The default works without a model.
 

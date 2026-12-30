@@ -219,10 +219,32 @@ function estimate(row, pace, remaining) {
     })
 }
 
+function displayRow(line) {
+    const row = {
+        at: line.at, words: line.words,
+        gap: line.end > line.at ? Math.min(line.end - line.at, line.span || Infinity) : line.span || 0,
+        units: line.timedUnits?.length ? line.timedUnits : line.characterUnits
+    }
+    // A single cue covering the entire line supplies no internal word boundaries.
+    // Keep delayed starts and partial spans, even if the parser joined their text.
+    if (row.units?.length === 1 && !line.partialTiming) {
+        const unit = row.units[0]
+        if (unit.start === 0 && unit.end > 0 && unit.text.trim() === line.words.trim()) {
+            row.parts = beats(line.words)
+            if (row.parts.length > 1) {
+                if (!line.openEnd)
+                    row.gap = Math.min(row.gap || Infinity, unit.end, line.cueDuration || Infinity)
+                row.units = []
+            }
+        }
+    }
+    return row
+}
+
 function weighLines(rows, readings) {
     let r = 0
     rows.forEach((line, index) => {
-        const parts = beats(line.words)
+        const parts = line.parts || beats(line.words)
         while (r + 1 < readings.length && Math.abs(readings[r + 1].at - line.at) < Math.abs(readings[r].at - line.at))
             r++
         if (readings[r]) {
@@ -383,11 +405,7 @@ function refine(rows, index, pace, remaining, units, song, onsetModel) {
 // Called on track/lyric changes only. Don't write guesses into the provider
 // cache or let them count as genuine timing during an asynchronous upgrade.
 function prepare(lines, readings, duration, onsetModel) {
-    const rows = lines.map(line => ({
-        at: line.at, words: line.words,
-        gap: line.end > line.at ? Math.min(line.end - line.at, line.span || Infinity) : line.span || 0,
-        units: line.timedUnits?.length ? line.timedUnits : line.characterUnits
-    }))
+    const rows = lines.map(displayRow)
     if (rows.some(row => row.words && !row.units?.length))
         weighLines(rows, readings)
 
