@@ -108,7 +108,14 @@ To try your own NetEase-compatible API first, set `GLAZELIA_NETEASE_API` to its 
 The service needs to support `/cloudsearch` and `/lyric/new`. Public services remain available as fallbacks.
 
 The lyrics appear as staggered phrases with short guide marks and a timed highlight.
-A line-only LRC can show estimated timing between line markers. To disable online lookups for both views, set `fetchOnline` to `false` in
+The desktop and dashboard share the same timing. When a line has no word timestamps,
+Glazelia estimates them from nearby lines, punctuation and syllables. A matching romanization
+track helps estimate Japanese kanji readings. Long gaps and held notes can still be inaccurate.
+Provider word boundaries take priority. A single block covering the whole line from its
+start still uses the estimate for multiple words, capped at the supplied end time.
+Estimates stay out of the lyrics cache.
+
+To disable online lookups for both views, set `fetchOnline` to `false` in
 [`LyricsStore.qml`](widgets/Shared/LyricsStore.qml).
 
 Independently enable or disable the clock, meters, fifths and lyrics in
