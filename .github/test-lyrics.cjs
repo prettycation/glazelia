@@ -238,3 +238,105 @@ test('respect the end of a line-only TTML cue and keep accented words intact', (
     assert.deepEqual(Array.from(line.units, u => u.text), ['Привет ', 'café'])
     assert.ok(line.units.at(-1).end <= .601)
 })
+
+function testModel(bias) {
+    const rows = Array.from({ length: 12 }, () => Array(33).fill(0))
+    return timing.parseModel(JSON.stringify([bias, ...rows]))
+}
+
+test('refine a full-line cue without passing the cue, next line or track end', () => {
+    const words = 'A B C D'
+    const row = { at: 1, words, span: 2, timedUnits: [{ text: words, start: 0, end: 1 }] }
+    const model = testModel(32)
+    for (const [extra, duration, limit] of [[{}, 5, 1], [{ span: .75 }, 5, .75],
+            [{ cueDuration: .6 }, 5, .6], [{}, 1.5, .5]]) {
+        const cue = { ...row, ...extra }
+        const before = structuredClone(cue)
+        const [original] = timing.prepare([cue], [], duration)
+        const [line] = timing.prepare([cue], [], duration, model)
+        const [plain] = timing.prepare([{ at: 1, words, span: limit }], [], duration, model)
+        assert.deepEqual(line, plain)
+        assert.ok(line.estimated)
+        assert.ok(line.units[1].start > original.units[1].start)
+        assert.equal(line.units.at(-1).end, limit)
+        for (const unit of line.units)
+            assert.ok(unit.end > unit.start)
+        assert.deepEqual(cue, before)
+    }
+    const pair = { ...row, timedUnits: [
+        { text: 'A B ', start: 0, end: .42 }, { text: 'C D', start: .42, end: 1 }
+    ] }
+    const supplied = timing.prepare([pair], [], 5)
+    assert.equal(supplied[0].estimated, false)
+    assert.deepEqual(timing.prepare([pair], [], 5, model), supplied)
+})
+
+test('a missing or invalid model falls back to the original timeline', () => {
+    const lines = [{ at: 0, words: '甲乙丙丁', span: 2 }]
+    const original = timing.prepare(lines, [], 2)
+    const valid = JSON.stringify(testModel(0))
+    for (const raw of [undefined, '', '{', '{}', '[1]', valid.slice(0, -2) + ']',
+        valid.replace('[0,0,', '[0,'), valid.replace('[0,', '[null,'),
+        valid.replace('[0,', '[1e999,'), valid.replace('[0,', '[33,'), valid + ' '.repeat(16384)]) {
+        const model = timing.parseModel(raw)
+        assert.equal(model, null)
+        assert.deepEqual(timing.prepare(lines, [], 2, model), original)
+    }
+})
+
+test('rescale onsets at known boundaries until real word timestamps arrive', () => {
+    const model = testModel(Math.log(.75))
+    const line = { at: 1, words: '甲乙丙丁', span: 2 }
+    const [base] = timing.prepare([line], [], 3)
+    const [refined] = timing.prepare([line], [], 3, model)
+    assert.ok(refined.estimated)
+    assert.equal(refined.units.length, 4)
+    refined.units.forEach((u, i) => assert.ok(Math.abs(u.start - .75 * base.units[i].start) < 1e-9))
+    const tokens = desktop.layout([refined], 3)[0].rows.flat()
+    assert.deepEqual(Array.from(tokens, t => t.start), Array.from(refined.units, u => 1 + u.start))
+    for (const key of ['timedUnits', 'characterUnits']) {
+        const supplied = { ...line, [key]: [{ text: line.words, start: .2, end: 1.75 }] }
+        const before = structuredClone(supplied)
+        assert.deepEqual(timing.prepare([line, supplied], [], 3, model)[1], timing.prepare([supplied], [], 3)[0])
+        assert.deepEqual(supplied, before)
+    }
+})
+
+test('bound repeated lines and instrumental gaps even with extreme model outputs', () => {
+    const words = '甲乙丙丁'
+    const lines = [{ at: 0, words, span: 1.2 }, { at: 1.2, words, span: 30 },
+        { at: 31.2, words, span: 2, end: 31.8 }, { at: 33.2, words, span: 3 }]
+    for (const bias of [-32, 32]) {
+        const rows = timing.prepare(lines, [], 33.7, testModel(bias))
+        for (const [i, row] of rows.entries()) {
+            let end = 0
+            for (const u of row.units) {
+                assert.equal(u.start, end)
+                assert.ok(u.end > u.start && u.end <= [1.2, 5, .601, .5][i])
+                end = u.end
+            }
+        }
+    }
+})
+
+test('skip unknown, very short or unusually long inputs', () => {
+    const words = 'あいうえお'
+    for (const line of [{ words }, { words, span: Infinity }, { words, span: .3 },
+        { words: '甲乙丙', span: 2 }, { words: words.repeat(20), span: 10 }]) {
+        const lines = [{ at: 0, ...line }]
+        assert.deepEqual(timing.prepare(lines, [], 0, testModel(.5)), timing.prepare(lines, [], 0))
+    }
+})
+
+test('GTSinger pauses consume time without creating display units or extra targets', () => {
+    const { take } = require('../tools/lyrics/gtsinger.cjs')
+    const track = take([
+        { txt: ['<AP>', '甲', '<SP>', '乙'], word_durs: [.25, .25, .5, .25] },
+        { txt: ['<SP>'], word_durs: [.5] },
+        { txt: ['<AP>', 'きょ', 'う'], word_durs: [.25, .25, .25] }
+    ])
+    assert.deepEqual(track.lines, [{ at: .25, words: '甲乙', span: 1.75 }, { at: 2, words: 'きょう', span: 0 }])
+    assert.deepEqual(track.scored, [{ i: 0, truth: [{ offset: 1, ms: 750 }] },
+        { i: 1, truth: [{ offset: 2, ms: 250 }] }])
+    assert.throws(() => take([{ txt: ['a'], word_durs: [] }]), /annotations/)
+})

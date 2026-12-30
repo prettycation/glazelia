@@ -271,18 +271,152 @@ function weighLines(rows, readings) {
     })
 }
 
+// One output bias and 12 rows of [output weight, bias, 31 input weights].
+// Parse once in LyricsStore. A missing or incompatible model disables refinement.
+function parseModel(raw) {
+    if (!raw || raw.length > 16384)
+        return null
+    try {
+        const model = JSON.parse(raw)
+        const valid = x => Number.isFinite(x) && Math.abs(x) <= 32
+        if (Array.isArray(model) && model.length === 13 && valid(model[0])
+                && model.slice(1).every(row => Array.isArray(row) && row.length === 33 && row.every(valid)))
+            return model
+    } catch (_) {
+        // An invalid optional setting must not interrupt playback.
+    }
+    return null
+}
+
+function rateRatio(value, reference) {
+    return Math.max(-2, Math.min(2, Math.log(value / reference)))
+}
+
+// Cache tempo and duplicate line lengths once for the whole song.
+function songRhythm(rows) {
+    const gaps = new Map()
+    const rates = []
+    for (const row of rows) {
+        if (!row.total || !(row.gap > 0))
+            continue
+        if (row.total >= 4 && row.gap < 12)
+            rates.push(row.gap / row.total)
+        const pair = gaps.get(row.words) || [Infinity, Infinity]
+        if (row.gap < pair[0]) {
+            pair[1] = pair[0]
+            pair[0] = row.gap
+        } else if (row.gap < pair[1]) {
+            pair[1] = row.gap
+        }
+        gaps.set(row.words, pair)
+    }
+    rates.sort((a, b) => a - b)
+    return { typical: rates[Math.floor(rates.length / 2)], gaps }
+}
+
+function rhythm(rows, index, pace, song) {
+    const row = rows[index]
+    const gap = row.gap
+    const typical = song.typical || pace
+    const pair = song.gaps.get(row.words)
+    const repeated = pair[1] < Infinity
+    const repeat = repeated ? pair[pair[0] === gap ? 1 : 0] : gap
+    const features = [
+        rateRatio(gap, row.total * pace), rateRatio(gap, 3),
+        rateRatio(row.total, 12), rateRatio(pace, .25), rateRatio(typical, .25),
+        rateRatio(gap, repeat), repeated ? 1 : 0,
+        /[ぁ-ゖァ-ヺ]/.test(row.words) ? 1 : 0,
+        /[\u3400-\u9fff]/.test(row.words) ? 1 : 0
+    ]
+    for (const step of [-1, 1, -2, 2]) {
+        const near = rows[index + step]
+        const known = near && near.gap > 0 && near.total > 0
+        features.push(known ? rateRatio(near.gap / near.total, pace) : 0,
+                      known ? rateRatio(near.gap, gap) : 0)
+    }
+    return features
+}
+
+// The trainer uses these same 17 line features and 14 prefix/suffix features.
+function onsetFeatures(rows, index, pace, song, visit) {
+    const row = rows[index]
+    const features = rhythm(rows, index, pace, song)
+    let spaces = 0, punctuation = 0, short = 0, latin = 0
+    for (const part of row.parts) {
+        if (/\s/.test(part.text)) spaces++
+        if (/[,.!?;:…、。，！？：；]/.test(part.text)) punctuation++
+        if (/[っッんンー]/.test(part.text)) short++
+        if (/[a-z]/i.test(part.text)) latin++
+    }
+    let cursor = 0, ws = 0, marks = 0, kana = 0, words = 0
+    const count = row.parts.length
+    for (let i = 1; i < count; i++) {
+        const prev = row.parts[i - 1]
+        cursor += prev.weight
+        if (/\s/.test(prev.text)) ws++
+        if (/[,.!?;:…、。，！？：；]/.test(prev.text)) marks++
+        if (/[っッんンー]/.test(prev.text)) kana++
+        if (/[a-z]/i.test(prev.text)) words++
+        const fraction = cursor / row.total
+        visit(i, features.concat([
+            fraction, i / count, 1 / i, 1 / (count - i),
+            ws / i, (spaces - ws) / (count - i),
+            marks / i, (punctuation - marks) / (count - i),
+            kana / i, (short - kana) / (count - i),
+            words / i, (latin - words) / (count - i),
+            cursor / i - 1, (row.total - 2 - cursor) / (count - i) - 1
+        ]))
+    }
+}
+
+function predict(features, onsetModel) {
+    let result = onsetModel[0]
+    for (let i = 1; i < onsetModel.length; i++) {
+        const neuron = onsetModel[i]
+        let value = neuron[1]
+        for (let k = 0; k < features.length; k++)
+            value += features[k] * neuron[k + 2]
+        result += neuron[0] * Math.tanh(value)
+    }
+    return result
+}
+
+function refine(rows, index, pace, remaining, units, song, onsetModel) {
+    const row = rows[index]
+    if (!onsetModel || units.length < 4 || units.length > 96
+            || !Number.isFinite(row.gap) || Math.min(row.gap, remaining) < .35)
+        return units
+    const span = units[units.length - 1].end
+    const limit = Math.min(row.gap, remaining, 2 * row.total * pace)
+    // Reserve time for every remaining unit even when predictions cross.
+    const reserve = span * .2 / row.total
+    onsetFeatures(rows, index, pace, song, (i, features) => {
+        const target = units[i].start * Math.exp(Math.max(-1, Math.min(1, predict(features, onsetModel))))
+        const upper = limit - reserve * (units.length - i)
+        const at = Math.min(upper, Math.max(units[i - 1].start + reserve, target))
+        units[i - 1].end = at
+        units[i].start = at
+    })
+    const last = units[units.length - 1]
+    last.end = Math.min(limit, Math.max(span, last.start + reserve))
+    return units
+}
+
 // Called on track/lyric changes only. Don't write guesses into the provider
 // cache or let them count as genuine timing during an asynchronous upgrade.
-function prepare(lines, readings, duration) {
+function prepare(lines, readings, duration, onsetModel) {
     const rows = lines.map(displayRow)
     if (rows.some(row => row.words && !row.units?.length))
         weighLines(rows, readings)
 
+    const song = onsetModel && rows.some(row => row.total) ? songRhythm(rows) : null
     return rows.map((row, i) => {
         const { at, words } = row
         const estimated = !!row.total && !row.units?.length
         const remaining = duration > at ? duration - at : Infinity
-        const units = estimated ? estimate(row, localPace(rows, i), remaining) : splitTimed(row.units || [])
+        const pace = estimated ? localPace(rows, i) : 0
+        const units = estimated ? refine(rows, i, pace, remaining, estimate(row, pace, remaining), song, onsetModel)
+                                : splitTimed(row.units || [])
         const count = graphemes(words.replace(/\s/g, "")).length
         return { at, words, estimated, units, count }
     })

@@ -114,6 +114,8 @@ track helps estimate Japanese kanji readings. Long gaps and held notes can still
 Provider word boundaries take priority. A single block covering the whole line from its
 start still uses the estimate for multiple words, capped at the supplied end time.
 Estimates stay out of the lyrics cache.
+You can also [train and test a small local model](tools/lyrics/README.md) to refine
+the estimates. The default works without a model.
 
 To disable online lookups for both views, set `fetchOnline` to `false` in
 [`LyricsStore.qml`](widgets/Shared/LyricsStore.qml).
