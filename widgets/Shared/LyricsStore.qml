@@ -4,6 +4,9 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import Yasb
 import "LyricsMatch.js" as Match
+import "LyricsSelection.js" as Selection
+import "LyricsFolia.js" as Folia
+import "LyricsQQ.js" as QQ
 import "LyricsTtml.js" as Ttml
 import "LyricsTiming.js" as Timing
 
@@ -15,6 +18,7 @@ QtObject {
     readonly property string artist: MediaStore.player.artist
     readonly property string album: MediaStore.player.albumTitle
     readonly property real duration: MediaStore.player.duration
+    property real lookupDuration: 0
     readonly property string trackKey: MediaStore.trackKey
     readonly property string track: title ? [artist, title].filter(part => part).join(" - ") : ""
     property bool fetchOnline: true
@@ -31,12 +35,30 @@ QtObject {
     property var request: null
     property var cache: new Map()
     property var pendingHandler: null
+    property var selected: null
+    property var probed: new Set()
+    property bool amllLimited: false
+    property bool retryFolia: false
+    readonly property bool useFolia: Environment.value("GLAZELIA_FOLIA") === "1"
     readonly property string neteaseApi: (Environment.value("GLAZELIA_NETEASE_API") || "").trim().replace(/\/+$/, "")
     readonly property var target: ({ title: Match.songTitle(title, artist), artists: Match.credits(artist), album, duration })
     readonly property string leadArtist: target.artists[0] || ""
     readonly property string query: encodeURIComponent((target.title + " " + leadArtist).trim())
     readonly property string state: lookupPending ? "loading" : dashboardLines.length ? "ready" : "none"
-    readonly property var displayLines: Timing.prepare(lines, romanizationLines, duration)
+    // Keep the highlighted line stable until the next cue or a seek. The
+    // playback clock never drives Timing.prepare or rebuilds the layout.
+    property var heldLines: null
+    property real holdStart: 0
+    property real holdEnd: 0
+    readonly property var displayLines: heldLines || Timing.prepare(lines, romanizationLines, duration)
+    readonly property Connections upgradeClock: Connections {
+        target: MediaStore
+        enabled: store.heldLines !== null
+        function onPlayheadChanged() {
+            if (MediaStore.playhead < store.holdStart || MediaStore.playhead >= store.holdEnd)
+                store.heldLines = null
+        }
+    }
     readonly property var dashboardLines: displayLines.length ? displayLines.map(line => {
         let words = ""
         const marks = []
@@ -51,7 +73,12 @@ QtObject {
     }) : plainLyrics ? plainLyrics.split("\n").map(text => ({ time: -1, text: text.trim(), marks: [] })) : []
 
     onTrackKeyChanged: scheduleRefresh()
-    onPlayingChanged: if (playing && waitingForPlayback) scheduleRefresh()
+    // SMTC can publish a title before the recording length is available.
+    onDurationChanged: {
+        if (enabled && trackKey && duration > 0 && !sameDuration(lookupDuration))
+            scheduleRefresh()
+    }
+    onPlayingChanged: if (playing && waitingForPlayback) startOnline()
     onEnabledChanged: {
         if (enabled && readLxCache)
             RuntimeStore.check()
@@ -79,6 +106,10 @@ QtObject {
         localCache.trackKey = ""
         if (localCache.running)
             localCache.kill()
+        cancelRequest()
+    }
+
+    function cancelRequest() {
         timeout.stop()
         pendingHandler = null
         if (request) {
@@ -184,14 +215,24 @@ QtObject {
     }
 
     function clearLyrics() {
+        selected = null
+        heldLines = null
+        probed = new Set()
+        amllLimited = false
+        retryFolia = false
         lines = []
         plainLyrics = ""
         translationLines = []
         romanizationLines = []
     }
 
+    function sameDuration(previous: real): bool {
+        return !(duration > 0) || (previous > 0 && Math.abs(previous - duration) <= 5)
+    }
+
     function refresh() {
         cancel()
+        lookupDuration = duration
         lookupPending = true
         clearLyrics()
         retryLocalCache = true
@@ -208,18 +249,21 @@ QtObject {
             }
             lines = []
         }
-        if (cache.has(trackKey) && (cache.get(trackKey).lines.length || cache.get(trackKey).plain || Date.now() - cache.get(trackKey).at < 60000)) {
-            const cached = cache.get(trackKey)
+        const cached = cache.get(trackKey)
+        if (cached && sameDuration(cached.duration)) {
             lines = cached.lines
             plainLyrics = cached.plain
             translationLines = cached.translation
             romanizationLines = cached.romanization
+            selected = cached.selected
             lookupPending = false
-        } else if (readLxCache || fetchOnline) {
-            lookup.restart()
-        } else {
-            lookupPending = false
+            if (selected?.complete || Date.now() - cached.at < 60000)
+                return
         }
+        if (readLxCache || fetchOnline)
+            lookup.restart()
+        else
+            lookupPending = false
     }
 
     function unescapeText(text: string): string {
@@ -227,21 +271,61 @@ QtObject {
             .replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/&apos;|&#39;/g, "'")
     }
 
-    function finish(found: var) {
-        lines = found
+    function offer(track: var, confident = true): bool {
+        if (!track?.lines?.length || (!confident && selected?.confident))
+            return false
+        const quality = Selection.quality(track.lines, duration, confident)
+        if (!Selection.inRange(quality, duration) || !Selection.prefer(quality, selected))
+            return false
+        if (lines.length) {
+            const now = MediaStore.playhead
+            const active = displayLines.filter(line => line.at <= now).pop()
+            if (active?.words) {
+                const next = track.lines.find(line => line.at > now)
+                const previousNext = displayLines.find(line => line.at > now)
+                holdStart = now
+                holdEnd = Math.min(next?.at ?? Infinity, previousNext?.at ?? Infinity, duration > 0 ? duration : Infinity)
+                if (Number.isFinite(holdEnd) && holdEnd > now)
+                    heldLines = displayLines
+            }
+        }
+        quality.snapshot = !!track.song
+        // Carry auxiliary tracks across a timing upgrade only for a shared platform ID.
+        quality.sourceIds = track.sourceIds || []
+        const sameRecording = quality.sourceIds.some(id => selected?.sourceIds?.includes(id))
+        selected = quality
+        lines = track.lines
+        if (track.translation?.length || !sameRecording)
+            translationLines = track.translation || []
+        if (track.romanization?.length || !sameRecording)
+            romanizationLines = track.romanization || []
+        plainLyrics = ""
         lookupPending = false
-        if (enabled && trackKey) {
-            if (cache.size >= 48)
+        return quality.complete
+    }
+
+    function finish() {
+        if (retryFolia && !selected?.complete && playing && fetchOnline) {
+            retryFolia = false
+            readFolia(() => store.finish(), false)
+            return
+        }
+        lookupPending = false
+        // The snapshot can change with Folia's clip, offset or active source.
+        if (enabled && trackKey && !selected?.snapshot) {
+            if (cache.size >= 48 && !cache.has(trackKey))
                 cache.delete(cache.keys().next().value)
-            cache.set(trackKey, { lines: found, plain: plainLyrics, at: Date.now(),
+            cache.set(trackKey, { lines, plain: plainLyrics, at: Date.now(), duration, selected,
                 translation: translationLines, romanization: romanizationLines })
         }
     }
 
-    function readJson(url: string, handler: var, referer = "") {
+    function readJson(url: string, handler: var, referer = "", body = null, wait = 3500) {
         const xhr = new XMLHttpRequest()
         request = xhr
-        xhr.open("GET", url)
+        xhr.open(body ? "POST" : "GET", url)
+        if (body)
+            xhr.setRequestHeader("Content-Type", "application/json")
         if (referer)
             xhr.setRequestHeader("Referer", referer)
         if (url.startsWith("https://lrclib.net/"))
@@ -251,8 +335,12 @@ QtObject {
                 store.readResponse(xhr, handler)
         }
         pendingHandler = handler
+        timeout.interval = wait
         timeout.restart()
-        xhr.send()
+        if (body)
+            xhr.send(JSON.stringify(body))
+        else
+            xhr.send()
     }
 
     function readResponse(xhr: var, handler: var) {
@@ -267,7 +355,7 @@ QtObject {
                 result = null
             }
         }
-        handler(result)
+        handler(result, xhr.status)
     }
 
     function parseYrc(text: string): var {
@@ -334,9 +422,15 @@ QtObject {
         if (!body || body.uncollected || body.nolyric)
             return null
         const yrc = parseYrc(lyricText(body.yrc) || lyricText(main?.yrc))
-        const found = yrc.length ? yrc : parseLrc(text)
-        if (!found.some(row => row.words))
+        const lrc = parseLrc(text)
+        const yrcQuality = Selection.quality(yrc, duration)
+        const lrcQuality = Selection.quality(lrc, duration)
+        const validYrc = Selection.inRange(yrcQuality, duration)
+        const validLrc = Selection.inRange(lrcQuality, duration)
+        if (!validYrc && !validLrc)
             return null
+        // On a tie, YRC can still supply a useful end time for a whole-line cue.
+        const found = !validYrc || (validLrc && Selection.prefer(lrcQuality, yrcQuality)) ? lrc : yrc
         const translated = lyricText(body.ytlrc) || lyricText(main?.ytlrc)
         const romanized = lyricText(body.yromalrc) || lyricText(main?.yromalrc)
         return { lines: found,
@@ -345,21 +439,56 @@ QtObject {
     }
 
     function wordTimed(found: var): bool {
-        return found.some(line => line.timedUnits?.length || line.characterUnits?.length)
+        return found.some(line => Selection.boundaries(line) > 0)
     }
 
-    function searchNetease() {
-        // Windows can keep a paused session selected after the player exits.
-        // Allow local lyrics, but defer a new remote lookup until playback.
+    function startOnline() {
+        if (!fetchOnline || (!leadArtist && !album && !(duration > 0))) {
+            finish()
+            return
+        }
+        // A paused session can outlive its player. Keep local results visible.
         if (!playing) {
             waitingForPlayback = true
             lookupPending = false
             return
         }
-        if (!leadArtist && !album && !(duration > 0)) {
-            finish([])
-            return
-        }
+        waitingForPlayback = false
+        if (useFolia)
+            readFolia(() => store.searchNetease(), true)
+        else
+            searchNetease()
+    }
+
+    function readFolia(next: var, first: bool) {
+        readJson("http://127.0.0.1:32109/v1/lyric", (data, status) => {
+            const track = Folia.parse(data, store.duration)
+            if (track && Match.confident(store.target, track.song)) {
+                for (const field of ["lines", "translation", "romanization"])
+                    track[field] = store.sortedLines(track[field])
+                if (store.offer(track)) {
+                    store.finish()
+                    return
+                }
+            }
+            if (first && status === 200) {
+                // The player may publish metadata or a line fallback before word timing arrives.
+                store.retryFolia = true
+            }
+            next()
+        }, "", null, 700)
+    }
+
+    function candidates(songs: var): var {
+        const ranked = Match.rank(target, songs)
+        return lines.length ? ranked.filter(song => Match.confident(target, song)) : ranked
+    }
+
+    function neteaseLimited(data: var, status: int): bool {
+        return status === 429 || [-460, -462, 405, 429].includes(Number(data?.code))
+    }
+
+    function searchNetease() {
         const api = /^https?:\/\/[^?#]+$/i.test(neteaseApi) ? neteaseApi : ""
         lookupNetease(Match.searchTerms(target, artist), api)
     }
@@ -367,13 +496,17 @@ QtObject {
     function lookupNetease(terms: var, api: string, index = 0) {
         const url = api ? api + "/cloudsearch?type=1&limit=12&keywords="
             : "https://music.163.com/api/cloudsearch/pc?type=1&limit=12&s="
-        readJson(url + encodeURIComponent(terms[index]), data => {
+        readJson(url + encodeURIComponent(terms[index]), (data, status) => {
+            if (store.neteaseLimited(data, status)) {
+                store.searchQQ()
+                return
+            }
             const results = Match.list(data?.result?.songs || data?.data?.result?.songs)
             const songs = results.filter(song => song?.id).map(Match.netease).filter(song => /^\d+$/.test(song.id))
-            const ranked = Match.rank(store.target, songs)
+            const ranked = store.candidates(songs)
             if (ranked.length) {
-                const ids = Array.from(new Set(ranked.map(song => song.id))).slice(0, 2)
-                store.tryNetease(ids, api)
+                const unique = ranked.filter((song, i) => ranked.findIndex(item => item.id === song.id) === i)
+                store.tryNetease(unique.slice(0, 2), api)
             } else if (index + 1 < terms.length && (data?.result || data?.data?.result)) {
                 store.lookupNetease(terms, api, index + 1)
             } else if (api) {
@@ -384,133 +517,166 @@ QtObject {
         }, api ? "" : "https://music.163.com/")
     }
 
-    function tryNetease(ids: var, api: string) {
-        const id = ids[0]
-        const urls = [
-            "https://music.163.com/api/song/lyric/v1?id=" + id + "&lv=-1&kv=-1&tv=-1&rv=-1&yv=1",
-            "https://music.163.com/api/song/lyric?lv=1&id=" + id
-        ]
+    function tryNetease(songs: var, api: string) {
+        if (!songs.length) {
+            searchQQ()
+            return
+        }
+        const song = songs.shift()
+        const confident = Match.confident(target, song)
+        const next = () => store.tryNetease(songs, api)
+        if (!confident && lines.length) {
+            next()
+            return
+        }
+        const urls = ["https://music.163.com/api/song/lyric/v1?id=" + song.id + "&lv=-1&kv=-1&tv=-1&rv=-1&yv=1"]
         if (api)
-            urls.unshift(api + "/lyric/new?id=" + id)
+            urls.unshift(api + "/lyric/new?id=" + song.id)
         function attempt() {
-            const url = urls.shift()
-            store.readJson(url, data => {
+            // The legacy endpoint only supplies line timing.
+            const url = urls.shift() || "https://music.163.com/api/song/lyric?lv=1&id=" + song.id
+            store.readJson(url, (data, status) => {
+                if (store.neteaseLimited(data, status)) {
+                    store.readAmll("ncmMusicId", song.id, () => store.searchQQ(), confident)
+                    return
+                }
                 const result = store.neteaseTracks(data)
+                if (result)
+                    result.sourceIds = ["ncmMusicId:" + song.id]
                 if (result?.pure) {
-                    store.finish([])
-                } else if (result?.lines) {
-                    store.translationLines = result.translation
-                    store.romanizationLines = result.romanization
-                    if (store.wordTimed(result.lines)) {
-                        store.finish(result.lines)
-                        return
-                    }
-                    store.lines = result.lines
-                    store.lookupPending = false
-                    store.readAmll("ncmMusicId", id, () => store.searchAmll(id))
-                } else if (urls.length) {
+                    if (confident && !store.lines.length)
+                        store.finish()
+                    else
+                        next()
+                } else if (store.offer(result, confident)) {
+                    store.finish()
+                } else if (urls.length || (!store.lines.length && !url.includes("/lyric?"))) {
                     attempt()
                 } else {
-                    store.readAmll("ncmMusicId", id, () => {
-                        if (store.lines.length)
-                            store.searchAmll(id)
-                        else if (ids.length > 1)
-                            store.tryNetease(ids.slice(1), api)
-                        else
-                            store.searchQQ()
-                    })
+                    store.readAmll("ncmMusicId", song.id, next, confident)
                 }
             }, url.startsWith("https://music.163.com/") ? "https://music.163.com/" : "")
         }
         attempt()
     }
 
-    // An ID lookup is exact. Search by metadata only when the catalog has no
-    // entry for it. A missing or malformed upgrade must never erase usable rows.
-    function readAmll(field: string, id: string, next: var, searched = false) {
-        readJson("https://api.amll.dev/v1/lyrics/get?" + field + "=" + encodeURIComponent(id), data => {
+    function readAmll(field: string, id: string, next: var, confident: bool, searched = false) {
+        const key = field + ":" + id
+        if (!id || amllLimited || probed.has(key) || (!confident && selected?.confident)) {
+            next()
+            return
+        }
+        probed.add(key)
+        readJson("https://api.amll.dev/v1/lyrics/get?" + field + "=" + encodeURIComponent(id), (data, status) => {
+            if (status === 429 || data?.status === 429)
+                store.amllLimited = true
             const ttml = data?.status === 200 ? data.data?.lyrics : ""
             const found = typeof ttml === "string" ? store.sortedLines(Ttml.parseTtml(ttml)) : []
-            if (Ttml.fits(found, store.duration, searched, store.lines)) {
-                if (store.wordTimed(found)) {
-                    store.finish(found)
-                    return
-                }
-                if (!store.lines.length) {
-                    store.lines = found
-                    store.lookupPending = false
-                }
-            }
-            next()
+            if (Ttml.fits(found, store.duration, searched, store.lines)
+                    && store.offer({ lines: found, sourceIds: [key] }, confident))
+                store.finish()
+            else
+                next()
         })
     }
 
-    function searchAmll(excludedId: string) {
-        if (!leadArtist) {
-            finish(lines)
+    // One metadata search after both platforms' ID probes. Only broaden the
+    // query after a successful response without a usable match.
+    function searchAmll(queries: var) {
+        const done = () => store.lines.length ? store.finish() : store.searchLrclib()
+        if (!queries.length || amllLimited) {
+            done()
             return
         }
-        const params = "musicName=" + encodeURIComponent(target.title) + "&artistName=" + encodeURIComponent(leadArtist)
-        readJson("https://api.amll.dev/v1/lyrics/search?" + params + "&pageSize=12", data => {
-            const entries = Match.list(data?.data?.items).filter(Boolean).map(item => {
-                const ncm = Match.list(item.ncmMusicIds).map(String)
-                const qq = Match.list(item.qqMusicIds).map(String)
-                const names = Match.list(item.musicNames)
-                const albums = Match.list(item.albumNames)
-                return { id: ncm[0] || qq[0], field: ncm.length ? "ncmMusicId" : "qqMusicId",
-                    skip: !!excludedId && ncm.includes(excludedId),
-                    title: names.find(name => Match.key(name) === Match.key(store.target.title)) || names[0],
-                    album: albums.find(name => Match.key(name) === Match.key(store.album)) || albums[0],
-                    artists: Match.list(item.artistNames) }
-            })
-            const match = Match.amll(store.target, entries.filter(item => !item.skip))
-            const done = () => store.lines.length ? store.finish(store.lines) : store.searchLrclib()
-            if (match)
-                store.readAmll(match.field, match.id, done, true)
+        readJson("https://api.amll.dev/v1/lyrics/search?" + queries.shift() + "&pageSize=12", (data, status) => {
+            if (status === 429 || data?.status === 429) {
+                store.amllLimited = true
+                done()
+                return
+            }
+            const items = data?.data?.items
+            const entries = Match.amllEntries(store.target, items)
+            const untried = ref => !store.probed.has(ref.field + ":" + ref.id)
+            const match = Match.amll(store.target, entries.filter(entry => entry.ids.some(untried)))
+            if (match) {
+                const [first, second] = match.ids.filter(untried)
+                const retry = () => store.readAmll(second.field, second.id, done, true, true)
+                store.readAmll(first.field, first.id, second ? retry : done, true, true)
+            } else if (Array.isArray(items) && queries.length)
+                store.searchAmll(queries)
             else
                 done()
         })
     }
 
+    function qqCandidates(data: var): var {
+        const ranked = candidates(QQ.songs(data))
+        return ranked.filter((song, index) => ranked.findIndex(other =>
+            (song.mid && song.mid === other.mid) || (song.id && song.id === other.id)) === index).slice(0, 2)
+    }
+
     function searchQQ() {
+        const done = () => store.searchAmll(Match.amllQueries(store.target))
         if (!leadArtist) {
-            searchLrclib()
+            done()
             return
         }
         const referer = "https://y.qq.com/portal/player.html"
-        readJson("https://c.y.qq.com/splcloud/fcgi-bin/smartbox_new.fcg?format=json&key=" + query, data => {
-            const songs = Match.list(data?.data?.song?.itemlist).filter(song => song?.mid).map(song => ({
-                title: song.name, artists: Match.credits(song.singer), album: song.albumname || song.album,
-                duration: Number(song.interval), mid: String(song.mid), id: String(song.id || "")
-            }))
-            const match = Match.rank(store.target, songs)[0]
-            if (!match) {
-                store.searchAmll("")
+        const term = (target.title + " " + leadArtist).trim()
+        readJson("https://u.y.qq.com/cgi-bin/musicu.fcg", (data, status) => {
+            if (status === 429 || QQ.limited(data)) {
+                done()
                 return
             }
-            store.readJson("https://c.y.qq.com/lyric/fcgi-bin/fcg_query_lyric_new.fcg?format=json&nobase64=1&songmid="
-                + encodeURIComponent(match.mid), lyric => {
-                    let text = store.unescapeText(store.lyricText(lyric))
-                    if (text && !text.includes("[")) {
-                        try { text = Qt.atob(text) } catch (error) { text = "" }
-                    }
-                    const found = store.parseLrc(text)
-                    if (found.some(line => line.words)) {
-                        if (store.wordTimed(found)) {
-                            store.finish(found)
-                            return
-                        }
-                        store.lines = found
-                        store.lookupPending = false
-                    }
-                    store.readAmll("qqMusicId", match.mid, () => {
-                        if (match.id !== match.mid && /^\d+$/.test(match.id))
-                            store.readAmll("qqMusicId", match.id, () => store.searchAmll(""))
-                        else
-                            store.searchAmll("")
-                    })
-                }, referer)
-        }, referer)
+            const songs = store.qqCandidates(data)
+            if (songs.length) {
+                store.tryQQ(songs, done)
+                return
+            }
+            store.readJson("https://c.y.qq.com/splcloud/fcgi-bin/smartbox_new.fcg?format=json&key=" + store.query, box => {
+                store.tryQQ(store.qqCandidates(box), done)
+            }, referer)
+        }, referer, QQ.searchBody(term))
+    }
+
+    function tryQQ(songs: var, done: var) {
+        if (!songs.length) {
+            done()
+            return
+        }
+        const song = songs.shift()
+        const confident = Match.confident(target, song)
+        const next = () => store.tryQQ(songs, done)
+        if (!confident && lines.length) {
+            next()
+            return
+        }
+        // AMLL indexes QQ recordings by either mid or numeric song ID.
+        const byId = () => store.readAmll("qqMusicId", song.id, next, confident)
+        if (!song.mid) {
+            byId()
+            return
+        }
+        readJson("https://c.y.qq.com/lyric/fcgi-bin/fcg_query_lyric_new.fcg?format=json&nobase64=1&songmid="
+            + encodeURIComponent(song.mid), (lyric, status) => {
+                if (status === 429 || QQ.limited(lyric)) {
+                    // Stop asking QQ but retain the identifiers for AMLL.
+                    songs.length = 0
+                    store.readAmll("qqMusicId", song.mid, byId, confident)
+                    return
+                }
+                let text = store.unescapeText(store.lyricText(lyric))
+                if (text && !text.includes("[")) {
+                    try { text = Qt.atob(text) } catch (error) { text = "" }
+                }
+                const track = { lines: store.parseLrc(text),
+                    sourceIds: [song.mid, song.id].filter(Boolean).map(id => "qqMusicId:" + id),
+                    translation: store.parseLrc(store.unescapeText(store.lyricText(lyric?.trans))) }
+                if (store.offer(track, confident))
+                    store.finish()
+                else
+                    store.readAmll("qqMusicId", song.mid, byId, confident)
+            }, "https://y.qq.com/portal/player.html")
     }
 
     function searchLrclib() {
@@ -523,8 +689,9 @@ QtObject {
             const ranked = Match.rank(store.target, songs)
             for (const result of ranked) {
                 const found = store.parseLrc(store.lyricText(result.synced))
-                if (found.some(line => line.words)) {
-                    store.finish(found)
+                store.offer({ lines: found }, Match.confident(store.target, result))
+                if (store.lines.length) {
+                    store.finish()
                     return
                 }
             }
@@ -532,7 +699,7 @@ QtObject {
             if (store.leadArtist)
                 store.searchKuwo()
             else
-                store.finish([])
+                store.finish()
         })
     }
 
@@ -545,7 +712,7 @@ QtObject {
             }))
             const match = Match.rank(store.target, songs.filter(song => song.id))[0]
             if (!match) {
-                store.finish([])
+                store.finish()
                 return
             }
             store.readJson("https://m.kuwo.cn/newh5/singles/songinfoandlrc?musicId=" + match.id, lyric => {
@@ -553,24 +720,30 @@ QtObject {
                     at: Number(line.time), words: store.unescapeText(String(line.lineLyric || "")).trim(),
                     timedUnits: [], characterUnits: []
                 })).filter(line => Number.isFinite(line.at))
-                store.finish(found.some(line => line.words.trim()) ? store.sortedLines(found) : [])
+                store.offer({ lines: store.sortedLines(found) }, Match.confident(store.target, match))
+                store.finish()
             })
         })
     }
 
-    function resolveCache(text: string, romanization: string) {
-        const found = parseLrc(text)
-        if (found.some(line => line.words.length > 0)) {
-            romanizationLines = parseLrc(romanization)
-            finish(found)
-        } else if (retryLocalCache) {
-            // Session metadata can arrive before LX has written the new track's lyric to its cache.
+    function resolveCache(data: var) {
+        const hadLines = lines.length > 0
+        const candidates = Array.isArray(data?.candidates) ? data.candidates : [data]
+        for (const candidate of candidates) {
+            offer({ lines: parseLrc(lyricText(candidate)),
+                romanization: parseLrc(lyricText(candidate?.romanization)),
+                translation: parseLrc(lyricText(candidate?.translation)) })
+        }
+        if (!hadLines)
+            heldLines = null
+        if (selected?.complete) {
+            finish()
+        } else if (!lines.length && retryLocalCache) {
+            // Metadata can arrive before LX has written the lyric.
             retryLocalCache = false
             lookup.restart()
-        } else if (fetchOnline) {
-            searchNetease()
         } else {
-            finish([])
+            startOnline()
         }
     }
 
@@ -580,8 +753,8 @@ QtObject {
         command: ["python.exe", "-I", script, store.title, store.artist, String(store.duration)]
         format: "json"
         timeout: 3000
-        onFinished: if (trackKey !== "" && trackKey === store.trackKey) store.resolveCache(data?.lyric || "", data?.romanization || "")
-        onFailed: if (trackKey !== "" && trackKey === store.trackKey) store.resolveCache("", "")
+        onFinished: if (trackKey !== "" && trackKey === store.trackKey) store.resolveCache(data)
+        onFailed: if (trackKey !== "" && trackKey === store.trackKey) store.resolveCache(null)
     }
 
     readonly property Timer lookup: Timer {
@@ -599,10 +772,8 @@ QtObject {
                 }
                 localCache.trackKey = store.trackKey
                 localCache.run()
-            } else if (store.fetchOnline) {
-                store.searchNetease()
             } else {
-                store.finish([])
+                store.startOnline()
             }
         }
     }
@@ -610,9 +781,9 @@ QtObject {
         interval: 3500
         onTriggered: {
             const next = store.pendingHandler
-            store.cancel()
+            store.cancelRequest()
             if (next)
-                next(null)
+                next(null, 0)
         }
     }
 

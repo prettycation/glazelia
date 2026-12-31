@@ -113,18 +113,32 @@ To hide the overlay, remove that entry and run `yasbc reload`.
 
 The current five-degree audio analyser, Windows work-area lookup and optional LX Music cache reader use
 `python.exe` (Python 3.10 or newer) on PATH. These helpers use the standard library.
-Desktop and Dashboard share one media session, playback clock, hardware monitor service and lyrics store. The animated lyrics use the active Windows media session. They look for a local LRC in
-`%LOCALAPPDATA%/YASB/lyrics` (named `Artist - Track.lrc`), then the LX Music cache, then
-online providers. Local LRC files can use LDDC's enhanced or word-timed format.
+Desktop and Dashboard share one media session, playback clock, hardware monitor service and lyrics store.
 
-Online lookup starts during playback. Glazelia searches NetEase Cloud Music first, using the song title,
-artist credits, album and duration to rank recordings. The matching rules are inspired by
-[Folia](https://github.com/chthollyphile/folia-major). Word-timed YRC takes priority. When only line timing
-is available, the lyrics appear immediately while Glazelia checks [AMLL](https://amll.dev) for word timing.
-If NetEase has no usable lyrics, Glazelia also tries QQ Music, AMLL, [LRCLIB](https://lrclib.net) and Kuwo.
+A usable `%LOCALAPPDATA%/YASB/lyrics/Artist - Track.lrc` always wins, including a line-only file.
+Glazelia supports LDDC's enhanced and word-timed formats. Without a local file, Glazelia compares
+the LX Music cache entries for the recording and its linked sources.
+
+Glazelia follows [Folia's selection approach](https://github.com/chthollyphile/folia-major/blob/345a61e5d58bcd9494c9e4443647742aecf493b2/src/utils/lyrics/autoMatchBestLyric.ts).
+It shows line timing immediately and keeps looking for native word timing during playback.
+It checks the title, artist credits, edition, album and duration against the Windows media session.
+A single timestamp for an entire line or a short excerpt won't end the search. When better timing
+arrives mid-line, the current highlight stays in place until the next cue or a seek.
+
+Online lookup starts with NetEase Cloud Music, including YRC, and continues to QQ Music when needed.
+Glazelia checks [AMLL](https://amll.dev) by NetEase ID, QQ mid and numeric ID before searching
+by title and artist. [LRCLIB](https://lrclib.net) and Kuwo provide fallbacks when no timed lines were found.
+Online searches can send track metadata to these services even when LX already has line timing.
 
 To try your own NetEase-compatible API first, set `GLAZELIA_NETEASE_API` to its base URL and restart YASB.
 The service needs to support `/cloudsearch` and `/lyric/new`. Public services remain available as fallbacks.
+
+If you play music in Folia Desktop, you can also use its [local Lyrics API](https://github.com/chthollyphile/folia-major/blob/345a61e5d58bcd9494c9e4443647742aecf493b2/docs/lyric-api.md).
+Turn on **Settings → Connections & integrations → Lyrics API → Enable** in Folia, set
+`GLAZELIA_FOLIA=1` and restart YASB. Before public searches, Glazelia checks
+`http://127.0.0.1:32109/v1/lyric` for the same playing song. It respects the clip start and
+lyric offset and ignores synthetic word arrays when `wordByWord` is false. This optional integration
+can use word timing from Folia's other providers. Glazelia does not decode QQ QRC or Kugou KRC directly.
 
 The lyrics appear as staggered phrases with short guide marks and a timed highlight.
 The desktop and dashboard share the same timing. When a line has no word timestamps,
@@ -134,7 +148,7 @@ Provider word boundaries take priority. A single block covering the whole line f
 start still uses the estimate for multiple words, capped at the supplied end time.
 Estimates stay out of the lyrics cache.
 
-To disable online lookups for both views, set `fetchOnline` to `false` in
+To disable all HTTP lookups for both views, including Folia's local API, set `fetchOnline` to `false` in
 [`LyricsStore.qml`](widgets/Shared/LyricsStore.qml).
 
 Independently enable or disable the clock, meters, fifths and lyrics in

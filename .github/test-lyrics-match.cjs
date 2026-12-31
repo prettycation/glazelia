@@ -1,0 +1,148 @@
+const test = require('node:test')
+const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const path = require('node:path')
+const vm = require('node:vm')
+
+const file = path.join(__dirname, '../widgets/Shared/LyricsMatch.js')
+const match = vm.createContext({})
+vm.runInContext(fs.readFileSync(file, 'utf8').replace(/^\.pragma library\r?\n/, ''), match, { filename: file })
+
+const track = { title: 'Main Theme', artists: ['Lyra'], album: 'Soundtrack', duration: 88 }
+const pick = (song, target = track) => match.rank(target, [song])[0]
+
+test('queries remove only credited artist labels and try translated titles without losing the edition', () => {
+    const song = { ...track, title: 'Lyra — メインテーマ (Main Theme)', album: '未知专辑' }
+    assert.deepEqual(Array.from(match.searchTerms(song, 'Lyra - Topic')), [
+        'メインテーマ (Main Theme) Lyra', 'メインテーマ Lyra', 'Main Theme Lyra'
+    ])
+    assert.equal(match.songTitle('Other — Title', 'Lyra'), 'Other — Title')
+    assert.equal(match.songTitle('Title ／ Lyra', 'Lyra'), 'Title')
+    song.title = 'メインテーマ (Live)'
+    assert.deepEqual(Array.from(match.searchTerms(song, 'Lyra')), ['メインテーマ (Live) Lyra'])
+})
+
+test('split and reordered singers match without treating a shared guest as the same recording', () => {
+    const pair = { ...track, artists: ['Lyra', 'Nova'] }
+    assert.equal(match.confident(pair, { title: pair.title, artists: 'Lyra / Nova' }), true)
+    for (const value of ['Nova ／ Lyra', 'Lyra × Nova', 'Lyra＆Nova', 'Nova feat. Lyra', 'Lyra；Nova']) {
+        const song = { ...pair, artists: [{ name: value }] }
+        assert.equal(match.confident(pair, song), true, value)
+    }
+    assert.equal(pick({ ...track, artists: ['Other', 'Nova'] }, pair), undefined)
+    assert.equal(pick({ ...track, artists: ['Nova'] }, pair), undefined)
+    assert.equal(pick({ ...track, artists: ['Lyra・Nova'] }), undefined)
+    assert.equal(pick(track, pair), track)
+    assert.equal(match.confident(pair, track), false)
+})
+
+test('a translated title and a catalog artist alias together require a one-second match', () => {
+    const song = match.netease({
+        id: 42, name: 'メインテーマ (Main Theme)', dt: 89000,
+        ar: [{ name: '琴', alias: ['Lyra'] }], al: { name: '原声带', tns: ['Soundtrack'] }
+    })
+    assert.equal(match.confident(track, song), true)
+    assert.equal(pick({ ...song, duration: 89.001 }), undefined)
+    assert.equal(pick({ ...song, duration: 0 }), undefined)
+    assert.equal(pick(song, { ...track, artists: [] }), undefined)
+    assert.equal(pick({ ...song, title: 'メインテーマ (Other Main Theme)' }), undefined)
+    const single = { ...song, artists: ['Lyra'], duration: 91 }
+    assert.equal(match.confident(track, single), true)
+    assert.equal(pick({ ...single, duration: 91.001 }), undefined)
+    assert.equal(match.confident(track, { ...song, title: track.title, duration: 91 }), true)
+})
+
+test('artist aliases must belong to a single credited singer', () => {
+    const group = { ...track, artists: [{ name: 'Group', aliases: ['Lyra', 'Nova'] }] }
+    assert.equal(pick(group, { ...track, artists: ['Lyra', 'Nova'] }), undefined)
+    assert.equal(pick({ ...group, artists: [...group.artists, 'Nova'] }), undefined)
+    assert.equal(pick({ ...track, artists: [{ name: 'Singer', alia: ['L'] }] }, { ...track, artists: ['L'] }), undefined)
+    assert.equal(match.confident(track, { ...track, artists: ['角色（CV：Lyra）'] }), true)
+})
+
+test('aliases cannot bypass a version conflict, including two different live takes', () => {
+    for (const edition of ['Live', '伴奏', 'Demo', 'English Version', 'Radio Edit', 'TV Size', 'Remix', 'Acoustic']) {
+        const song = { ...track, title: track.title + ' (' + edition + ')', titles: [track.title] }
+        assert.equal(pick(song), undefined, edition)
+    }
+    const live = { ...track, title: 'Main Theme (Live 2020)' }
+    assert.equal(pick({ ...live, title: 'Main Theme (Live 2021)', titles: [live.title] }, live), undefined)
+    const tv = { ...track, title: 'Main Theme (TV-Size)' }
+    assert.equal(match.confident(tv, { ...track, title: 'Main Theme【TV Size】' }), true)
+    const jp = { ...track, title: 'Main Theme (Japanese ver.)' }
+    assert.equal(match.confident(jp, { ...track, title: 'MAIN THEME 〜Japanese ver.〜' }), true)
+})
+
+test('keep ordinary fallbacks but rank strong upgrades before them', () => {
+    const smartbox = { title: 'Main Theme', artists: ['Lyra'] }
+    const fuzzy = { ...track, title: 'Main Themes' }
+    const partial = { ...track, artists: ['Lyra', 'Nova'] }
+    const late = { ...track, duration: 92 }
+    const other = { ...track, album: 'Compilation', duration: 90 }
+    for (const song of [fuzzy, partial, late, other]) {
+        assert.equal(pick(song), song)
+        assert.equal(match.confident(track, song), false)
+        assert.equal(match.rank(track, [song, smartbox])[0], smartbox)
+    }
+    assert.equal(match.confident(track, smartbox), true)
+    assert.equal(match.confident({ ...track, artists: [] }, track), false)
+    assert.equal(pick({ ...smartbox, album: 'Different release' }), undefined)
+    assert.equal(pick({ ...track, duration: 93.001 }), undefined)
+    assert.equal(pick({ ...track, artists: ['Other'] }), undefined)
+    assert.equal(match.rank(track, [smartbox, track])[0], track)
+})
+
+test('AMLL accepts alternate artist spellings, preferring the exact release', () => {
+    const entry = { id: '2', title: track.title, artists: ['琴', 'Lyre', 'Lyra'], album: track.album }
+    const other = { ...entry, id: '1', album: 'Anthology' }
+    assert.equal(match.amll(track, [other, entry]), entry)
+    assert.equal(match.amll(track, [{ ...entry, artists: ['Other'] }]), null)
+    assert.equal(match.amll(track, [{ ...entry, title: 'Main Theme (Live)' }]), null)
+})
+
+test('AMLL query retries shorten only the search title and encode each field', () => {
+    const song = { ...track, title: 'A & B【Live】(2024)', artists: ['A/B', 'Nova'] }
+    assert.deepEqual(Array.from(match.amllQueries(song)), [
+        'musicName=' + encodeURIComponent(song.title) + '&artistName=A%2FB',
+        'musicName=A%20%26%20B&artistName=A%2FB', 'musicName=A%20%26%20B'
+    ])
+    assert.deepEqual(Array.from(match.amllQueries(track)), [
+        'musicName=Main%20Theme&artistName=Lyra', 'musicName=Main%20Theme'
+    ])
+    assert.equal(match.amllQueries({ ...track, artists: [] }).length, 0)
+    assert.equal(match.amllQueries({ ...track, title: ' ' }).length, 0)
+})
+
+test('AMLL keeps multilingual names and distinct platform IDs from the first upload', () => {
+    const item = {
+        musicNames: ['主题曲', 'Ｍain Theme'], artistNames: ['琴', 'Lyra'],
+        albumNames: ['原声带', 'Soundtrack'], ncmMusicIds: [17, '17', '19'], qqMusicIds: ['00mid']
+    }
+    const result = match.amllEntries(track, [
+        item, { ...item, ncmMusicIds: [19, 17], qqMusicIds: [] },
+        { ...item, ncmMusicIds: [21] }, { ...item, ncmMusicIds: [], qqMusicIds: [17] }
+    ])
+    assert.deepEqual(Array.from(result, entry => [entry.field, entry.id]), [
+        ['ncmMusicId', '17'], ['qqMusicId', '17']
+    ])
+    assert.deepEqual(Array.from(result[0].ids, ref => [ref.field, ref.id]), [
+        ['ncmMusicId', '17'], ['ncmMusicId', '19'], ['qqMusicId', '00mid']
+    ])
+    assert.equal(result[0].title, 'Ｍain Theme')
+    assert.equal(result[0].album, 'Soundtrack')
+    assert.equal(match.amll(track, result), result[0])
+})
+
+test('AMLL ignores malformed metadata and cannot upgrade a different version or a guest alone', () => {
+    const item = { musicNames: [track.title], artistNames: ['Lyra'], qqMusicIds: ['00mid'] }
+    const result = match.amllEntries(track, [
+        null, { ...item, artistNames: [null, 42] }, { ...item, musicNames: track.title },
+        { ...item, qqMusicIds: [{}, null, -1, 0, '1&arg=2'], ncmMusicIds: ['abc', 1.5] }, item
+    ])
+    assert.equal(result.length, 1)
+    assert.equal(result[0].id, '00mid')
+    assert.equal(match.amll({ ...track, artists: ['Lyra', 'Nova'] }, result), null)
+    assert.equal(match.amll({ ...track, title: 'Main Theme (Live)' }, result), null)
+    const live = { ...item, musicNames: ['主题曲 (Live)', track.title] }
+    assert.equal(match.amll(track, match.amllEntries(track, [live])), null)
+})

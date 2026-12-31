@@ -7,16 +7,17 @@ function list(value) {
 }
 
 function clean(value) {
-    return String(value || "").normalize("NFKC").toLowerCase().replace(/&amp;/g, "&").trim()
+    return String(value || "").normalize("NFKC").toLowerCase().replace(/&amp;/g, "&")
+        .replace(/[\u200b\ufeff]/g, "").trim()
 }
 
 function key(value) {
-    return clean(value).replace(/[\s\-–—・·.,:;'’"!?、/\\&()[\]「」『』《》]/g, "")
+    return clean(value).replace(/[\s\-–—~〜・·.,:;'’"“”!?、。/\\&()[\]「」『』《》【】]/g, "")
 }
 
 function credits(value) {
-    return String(value || "").normalize("NFKC").replace(/&amp;/g, "&").replace(/\s+-\s+Topic$/i, "")
-        .split(/[/,、;&|]|\s+(?:feat\.?|ft\.?|featuring|×)\s+/i)
+    return String(value || "").normalize("NFKC").replace(/&amp;/g, "&").trim().replace(/\s+-\s+Topic$/i, "")
+        .split(/[/,、;&|×]|\s+(?:feat\.?|ft\.?|featuring|x)\s+/i)
         .map(part => part.trim()).filter(Boolean)
 }
 
@@ -29,30 +30,44 @@ function songTitle(title, artist) {
         return parts.length && parts.every(part => names.includes(key(part)))
     }
     let value = title.trim()
-    const prefix = /^(.+?)\s+-\s+(.+)$/.exec(value)
+    const prefix = /^(.+?)\s+[-–—]\s+(.+)$/.exec(value)
     if (prefix && known(prefix[1]))
         value = prefix[2].trim()
-    const suffix = /^(.+?)\s+\/\s+(.+)$/.exec(value)
+    const suffix = /^(.+?)\s+[/／]\s+(.+)$/.exec(value)
     return suffix && known(suffix[2]) ? suffix[1].trim() : value
 }
 
+function albumName(value) {
+    const name = String(value || "").trim()
+    return /^(?:unknown album|未知专辑|未知專輯)$/i.test(name) ? "" : name
+}
+
 function searchTerms(target, artist) {
-    const full = (target.title + " " + artist.trim()).trim()
-    const lead = (target.title + " " + (target.artists[0] || "")).trim()
-    let album = (target.album || "").trim()
+    const names = (artist || target.artists.join(" ")).trim().replace(/\s+-\s+Topic$/i, "")
+    const title = songTitle(target.title, names)
+    const first = target.artists[0] || ""
+    const full = (title + " " + names).trim()
+    const lead = (title + " " + first).trim()
+    let album = albumName(target.album)
     if (album.length > 48)
         album = album.replace(/\s*※.*$|\s*(?:歌唱?|アーティスト|Artist)\s*[:：]\s*.+$/i, "").slice(0, 48).trim()
     const terms = new Set()
-    if (album && !/^unknown album$/i.test(album) && key(album) !== key(target.title)
+    if (album && key(album) !== key(title)
         && !target.artists.some(name => key(name) === key(album)))
         terms.add(full + " " + album)
     terms.add(full)
     terms.add(lead)
+    const other = translation(title)
+    if (first && other.length) {
+        terms.add(other[0] + " " + first)
+        terms.add(other[1] + " " + first)
+    }
     return Array.from(terms)
 }
 
 function aliases(entry) {
-    return list(entry?.alias).concat(list(entry?.alia), list(entry?.tns), list(entry?.transNames))
+    return list(entry?.alias).concat(list(entry?.alia), list(entry?.tns), list(entry?.transNames),
+        list(entry?.aliases), list(entry?.translatedNames)).filter(value => typeof value === "string")
 }
 
 function netease(song) {
@@ -93,97 +108,199 @@ function similarity(left, right) {
 }
 
 function version(title) {
-    const tags = clean(title).match(/\b(?:inst(?:rumental)?|off[\s-]*vocal|karaoke|live|remix|cover|acoustic|tv[\s-]*size|(?:japanese|chinese|english|korean|jp|en|cn|kr)\s+ver(?:sion)?)\b|伴奏|纯音乐|翻唱|现场版|日语版|中文版|英文版/g)
-    return (tags || []).sort().join("|")
+    const tags = clean(title).match(/\b(?:inst(?:rumental)?|off[\s-]*vocal|karaoke|backing track|live|remix|mix|cover|acoustic|demo|unplugged|radio edit|sped up|slowed|tv[\s-]*(?:size|ver)|(?:japanese|chinese|english|korean|jp|en|cn|kr)\s+ver(?:sion)?)\b|伴奏|[纯純]音[乐樂]|翻唱|[现現][场場]|日[语語]版|中文版|英文版|[韩韓][语語]版|カラオケ/g)
+    return (tags || []).map(tag => key(tag.replace(/version$/, "ver"))).sort().join("|")
 }
 
-function alsoKnownAs(value) {
-    const match = /^(.+?)\s*\((?:cv[.:]?\s*)?([^()]+)\)$/i.exec(clean(value))
-    return match ? [match[1], match[2]] : []
+// Only split a translation in another script. Never discard edition labels.
+function translation(title) {
+    const match = /^(.+?)\s*[(（]([^()（）]+)[)）]$/.exec(title)
+    if (!match || version(title) || /^(?:feat\.?|ft\.?|featuring)\s/i.test(match[2]))
+        return []
+    const script = text => /[\u3040-\u30ff]/.test(text) ? "kana" : /[\u3400-\u9fff]/.test(text) ? "han"
+        : /[a-z]/i.test(text) ? "latin" : ""
+    const left = script(match[1])
+    const right = script(match[2])
+    return left && right && left !== right ? [match[1].trim(), match[2].trim()] : []
 }
 
+function artistNames(name) {
+    const match = /^(.+?)\s*\(cv[.:]?\s*([^()]+)\)$/i.exec(clean(name))
+    return match ? [match[1], match[2]] : translation(name)
+}
+
+// A catalog may combine several singers in one string or attach alternate
+// names to one singer. One credit can never stand in for two artists.
 function artistScore(target, artists, allowAliases) {
     if (!target.length)
         return 1
-    // A slash or ampersand can also be part of a single catalog name.
-    const whole = list(artists).map(entry => typeof entry === "string" ? entry : entry?.name).join("")
-    if (key(whole) && key(whole) === key(target.join("")))
-        return 1
-    const names = list(artists).map(entry => {
-        const name = typeof entry === "string" ? entry : entry?.name
-        const keys = [key(name)]
-        if (allowAliases) {
-            for (const alias of aliases(entry).concat(alsoKnownAs(name))) {
-                if (key(alias).length >= 2)
-                    keys.push(key(alias))
-            }
+    const names = []
+    const creditsList = typeof artists === "string" ? [artists] : list(artists)
+    for (const entry of creditsList) {
+        const split = credits(typeof entry === "string" ? entry : entry?.name)
+        for (const name of split) {
+            const other = allowAliases && split.length === 1 ? aliases(entry).slice(0, 8).concat(artistNames(name)) : []
+            names.push({ name: key(name), other: other.map(key).filter(alias => alias.length >= 2) })
         }
-        return keys
-    })
+    }
     if (!names.length)
         return 0
-    let count = 0
+    const wanted = target.map(key)
+    const used = new Set()
     let lead = false
-    for (let i = 0; i < target.length; ++i) {
-        const variations = allowAliases ? alsoKnownAs(target[i]) : []
-        const matches = [target[i]].concat(variations).map(key).filter(Boolean)
-        const index = names.findIndex(group => matches.some(name => group.includes(name)))
+    for (let i = 0; i < wanted.length; ++i) {
+        if (!wanted[i])
+            continue
+        let index = names.findIndex((entry, j) => !used.has(j) && entry.name === wanted[i])
+        if (index < 0 && allowAliases) {
+            const variations = artistNames(target[i]).map(key).filter(alias => alias.length >= 2)
+            index = names.findIndex((entry, j) => {
+                if (used.has(j))
+                    return false
+                if (variations.includes(entry.name))
+                    return true
+                // Reject aliases that also name a different credited artist.
+                return entry.other.includes(wanted[i])
+                    && !names.some((artist, k) => k !== j && entry.other.includes(artist.name))
+                    && !wanted.some((artist, k) => k !== i && entry.other.includes(artist))
+            })
+        }
         if (index >= 0)
-            ++count
+            used.add(index)
         if (i === 0 && index === 0)
             lead = true
     }
-    return Math.max(lead ? 0.7 : 0, count / Math.max(target.length, names.length))
+    if (used.size === wanted.length && used.size === names.length)
+        return 1
+    // A shared guest alone is weak evidence, even on the same compilation.
+    return lead && used.size === Math.min(wanted.length, names.length)
+        ? Math.max(0.7, used.size / Math.max(wanted.length, names.length)) : 0
 }
 
-// Folia's weighting and duration bands. SMTC has no song ID, so never rely on
-// a title alone. Read translated titles and aliases only for a matching duration.
-function score(target, song) {
-    if (!song.title || version(target.title) !== version(song.title))
-        return 0
+// SMTC carries no recording ID. A usable fallback and a match strong enough
+// to replace a displayed lyric have different evidence requirements.
+function assess(target, song) {
+    const edition = version(target.title)
+    if (!song?.title || !key(target.title) || edition !== version(song.title))
+        return null
     const gap = target.duration > 0 && song.duration > 0
         ? Math.abs(Math.round(target.duration * 1000) - Math.round(song.duration * 1000)) : Infinity
+    if (gap !== Infinity && gap > 5000)
+        return null
     const close = gap <= 3000
     const hasArtist = target.artists.length > 0
-    const album = /^unknown album$/i.test(target.album) ? "" : target.album
-    const albumMatch = album && close && list(song.albums).some(value => key(value) === key(album))
-        ? 1 : similarity(album, song.album)
-    if (!hasArtist && !(albumMatch >= 0.65 || close))
-        return 0
-    let titleMatch = similarity(target.title, song.title)
+    const album = albumName(target.album)
+    const release = albumName(song.album)
+    const sameAlbum = !!key(album) && (key(album) === key(release)
+        || (close && list(song.albums).some(value => key(value) === key(album))))
+    const albumMatch = sameAlbum ? 1 : similarity(album, release)
+    const exact = key(target.title) === key(song.title)
+    if (!hasArtist && (!exact || !(albumMatch >= 0.65 || close)))
+        return null
+
+    let sameTitle = exact
     let aliasOnly = false
-    if (hasArtist && close && titleMatch < 1 && key(target.title).length >= 2
-        && list(song.titles).some(value => key(value) === key(target.title))) {
-        aliasOnly = titleMatch < 0.65
-        titleMatch = 1
+    if (!exact && !edition && hasArtist && close) {
+        const targetNames = translation(target.title)
+        const other = translation(song.title)
+        const main = key(targetNames[0] || target.title)
+        const candidate = key(other[0] || song.title)
+        sameTitle = main === candidate
+            || (main.length >= 2 && list(song.titles).concat(other).some(value => key(value) === main))
+            || (candidate.length >= 2 && key(targetNames[1]) === candidate)
+        aliasOnly = sameTitle && main !== candidate
     }
-    if (titleMatch < 0.65 || (!hasArtist && key(target.title) !== key(song.title)))
-        return 0
-    const artist = artistScore(target.artists, song.artists, close && (!aliasOnly || gap <= 1000))
-    if (artist < 0.5)
-        return 0
-    // Some listings (notably QQ smartbox) omit both album and duration.
-    const missingAlbum = !song.album && hasArtist && artist === 1 && key(target.title) === key(song.title)
-    const release = !album ? 1 : Math.max(albumMatch, missingAlbum || (hasArtist && close) ? 0.5 : 0)
-    const time = gap === Infinity ? 0.9 : gap <= 1000 ? 1 : gap <= 3000 ? 0.95
-        : gap <= 5000 ? 0.75 : gap <= 10000 ? 0.35 : 0.1
-    return Math.round((45 * titleMatch + 25 * artist + 30 * release) * time)
+    const titleMatch = sameTitle ? 1 : similarity(target.title, song.title)
+    if (titleMatch < 0.65 || (!sameTitle && edition))
+        return null
+    const direct = artistScore(target.artists, song.artists, false)
+    // If both the title and artist depend on aliases, require a tighter time match.
+    const artist = direct < 1 && close && sameTitle && (!aliasOnly || gap <= 1000)
+        ? Math.max(direct, artistScore(target.artists, song.artists, true)) : direct
+    if (!artist)
+        return null
+
+    // QQ smartbox can omit both album and duration.
+    const missingAlbum = !release && hasArtist && artist === 1 && exact
+    const albumScore = !album ? 1 : Math.max(albumMatch, missingAlbum || (hasArtist && close) ? 0.5 : 0)
+    const time = gap === Infinity ? 0.9 : gap <= 1000 ? 1 : close ? 0.95 : 0.75
+    const score = Math.round((45 * titleMatch + 25 * artist + 30 * albumScore) * time)
+    const confident = hasArtist && artist === 1 && sameTitle && (close || (gap === Infinity && exact))
+        && (!album || !release || sameAlbum || (gap <= 1000 && exact && direct === 1))
+    return { song, score, confident, exact, gap }
+}
+
+function confident(target, song) {
+    const result = assess(target, song)
+    return !!result && result.score >= 75 && result.confident
 }
 
 function rank(target, songs) {
-    const ranked = list(songs).filter(Boolean).map(song => ({ song, score: score(target, song) }))
-        .filter(item => item.score >= 75)
-        .sort((a, b) => b.score - a.score
-            || Number(key(target.title) === key(b.song.title)) - Number(key(target.title) === key(a.song.title))
-            || Math.abs(target.duration - a.song.duration) - Math.abs(target.duration - b.song.duration))
+    const ranked = list(songs).map(song => assess(target, song))
+        .filter(item => item && item.score >= 75)
+        .sort((a, b) => Number(b.confident) - Number(a.confident)
+            || b.score - a.score || Number(b.exact) - Number(a.exact) || a.gap - b.gap)
     // A short title and a rounded length can still identify several recordings.
-    if (!target.artists.length && !target.album && ranked.length > 1 && ranked[0].score === ranked[1].score)
+    if (!target.artists.length && !albumName(target.album) && ranked.length > 1 && ranked[0].score === ranked[1].score)
         return []
     return ranked.map(item => item.song)
 }
 
+// Broaden the lookup only. The recording check below always uses the full title.
+function amllQueries(target) {
+    const title = target.title.trim()
+    const lead = target.artists[0]
+    if (!key(title) || !key(lead))
+        return []
+    const base = title.replace(/(?:\s*[(\[（【][^)\]）】]*[)\]）】])+\s*$/, "").trim() || title
+    const artist = "&artistName=" + encodeURIComponent(lead)
+    const query = "musicName=" + encodeURIComponent(base)
+    const terms = [query + artist, query]
+    if (base !== title)
+        terms.unshift("musicName=" + encodeURIComponent(title) + artist)
+    return terms
+}
+
+function amllEntries(target, items) {
+    const entries = []
+    const seen = new Set()
+    const names = values => list(values).filter(value => typeof value === "string" && key(value))
+    for (const item of list(items)) {
+        const titles = names(item?.musicNames)
+        const artists = names(item?.artistNames)
+        if (!titles.length || !artists.length)
+            continue
+        const ids = []
+        const keys = new Set()
+        for (const field of ["ncmMusicId", "qqMusicId"]) {
+            for (const raw of list(item[field + "s"])) {
+                if (typeof raw !== "string" && !Number.isSafeInteger(raw))
+                    continue
+                const id = String(raw).trim()
+                const valid = field === "ncmMusicId" ? /^\d+$/ : /^[A-Za-z0-9]+$/
+                const tag = field + ":" + id
+                if (!valid.test(id) || /^0+$/.test(id) || keys.has(tag))
+                    continue
+                ids.push({ field, id })
+                keys.add(tag)
+            }
+        }
+        // Historical uploads may reorder IDs or share only a secondary ID.
+        if (!ids.length || Array.from(keys).some(tag => seen.has(tag)))
+            continue
+        keys.forEach(tag => seen.add(tag))
+        const albums = names(item.albumNames)
+        const title = titles.find(name => key(name) === key(target.title)) || titles[0]
+        const album = albums.find(name => key(name) === key(target.album)) || albums[0]
+        if (titles.some(name => version(name) && version(name) !== version(target.title)))
+            continue
+        entries.push({ title, album, artists, field: ids[0].field, id: ids[0].id, ids })
+    }
+    return entries
+}
+
 // AMLL lists alternate spellings and credits without a duration. Require an
-// exact title/version and a matching artist. The release only breaks ties.
+// exact title/version and all credited artists. The release only breaks ties.
 function amll(target, entries) {
     if (!target.artists.length || !key(target.title))
         return null
@@ -192,12 +309,11 @@ function amll(target, entries) {
     for (const entry of entries) {
         if (!entry?.id || key(target.title) !== key(entry.title) || version(target.title) !== version(entry.title))
             continue
-        let artists = artistScore(target.artists, entry.artists, false)
-        for (const credit of entry.artists)
-            artists = Math.max(artists, artistScore(target.artists, credits(credit), false))
-        if (artists < 0.5)
+        const artists = list(entry.artists)
+        if (artistScore(target.artists, artists, false) !== 1
+            && !artists.some(credit => artistScore(target.artists, [credit], false) === 1))
             continue
-        const value = 25 * artists + 30 * similarity(target.album, entry.album)
+        const value = 1 + similarity(albumName(target.album), entry.album)
         if (value > high) {
             best = entry
             high = value
