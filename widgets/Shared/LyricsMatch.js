@@ -303,7 +303,6 @@ function amllQueries(target) {
 
 function amllEntries(target, items) {
     const entries = []
-    const seen = new Set()
     const names = values => list(values).filter(value => typeof value === "string" && key(value))
     for (const item of list(items)) {
         const titles = names(item?.musicNames)
@@ -325,33 +324,47 @@ function amllEntries(target, items) {
                 keys.add(tag)
             }
         }
-        // Historical uploads may reorder IDs or share only a secondary ID.
-        if (!ids.length || Array.from(keys).some(tag => seen.has(tag)))
+        if (!ids.length)
             continue
-        keys.forEach(tag => seen.add(tag))
         const albums = names(item.albumNames)
         const title = titles.find(name => key(name) === key(target.title)) || titles[0]
         const album = albums.find(name => key(name) === key(target.album)) || albums[0]
-        if (titles.some(name => version(name) && version(name) !== version(target.title)))
+        const entry = { title, album, artists, field: ids[0].field, id: ids[0].id, ids }
+        if (titles.some(name => version(name) && version(name) !== version(target.title))
+                || !matchesAmll(target, entry))
             continue
-        entries.push({ title, album, artists, field: ids[0].field, id: ids[0].id, ids })
+        // Keep the first upload's download order. A later upload can also
+        // bridge two previously independent groups through secondary IDs.
+        const overlaps = entries.filter(other => other.linkedIds.some(id => keys.has(id)))
+        for (const other of overlaps)
+            other.linkedIds.forEach(id => keys.add(id))
+        if (!overlaps.length)
+            entries.push(entry)
+        else
+            for (const duplicate of overlaps.slice(1))
+                entries.splice(entries.indexOf(duplicate), 1)
+        const first = overlaps[0] || entry
+        first.linkedIds = Array.from(keys)
     }
     return entries
 }
 
 // AMLL lists alternate spellings and credits without a duration. Require an
 // exact title/version and all credited artists. The release only breaks ties.
+function matchesAmll(target, entry) {
+    if (!target.artists.length || !key(target.title) || !entry?.id
+            || key(target.title) !== key(entry.title) || version(target.title) !== version(entry.title))
+        return false
+    const artists = list(entry.artists)
+    return artistScore(target.artists, artists, false) === 1
+        || artists.some(credit => artistScore(target.artists, [credit], false) === 1)
+}
+
 function amll(target, entries) {
-    if (!target.artists.length || !key(target.title))
-        return null
     let best = null
     let high = 0
     for (const entry of entries) {
-        if (!entry?.id || key(target.title) !== key(entry.title) || version(target.title) !== version(entry.title))
-            continue
-        const artists = list(entry.artists)
-        if (artistScore(target.artists, artists, false) !== 1
-            && !artists.some(credit => artistScore(target.artists, [credit], false) === 1))
+        if (!matchesAmll(target, entry))
             continue
         const value = 1 + similarity(albumName(target.album), entry.album)
         if (value > high) {

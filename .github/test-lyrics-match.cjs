@@ -186,6 +186,21 @@ test('AMLL keeps multilingual names and distinct platform IDs from the first upl
     assert.equal(match.amll(track, result), result[0])
 })
 
+test('AMLL bridges matching uploads without linking other artists or editions', () => {
+    const item = { musicNames: [track.title], artistNames: track.artists }
+    const entries = match.amllEntries(track, [
+        { ...item, artistNames: ['Nova'], ncmMusicIds: [10, 90] },
+        { ...item, musicNames: [track.title, 'Main Theme (Live)'], qqMusicIds: ['m21', 'm91'] },
+        { ...item, ncmMusicIds: [10, 11] },
+        { ...item, qqMusicIds: ['m21', 'm22'] },
+        { ...item, ncmMusicIds: [11], qqMusicIds: ['m22'] }
+    ])
+    assert.equal(entries.length, 1)
+    assert.deepEqual(Array.from(entries[0].ids, ref => ref.id), ['10', '11'])
+    assert.deepEqual(Array.from(entries[0].linkedIds).sort(),
+        ['ncmMusicId:10', 'ncmMusicId:11', 'qqMusicId:m21', 'qqMusicId:m22'])
+})
+
 test('AMLL ignores malformed metadata and cannot upgrade a different version or a guest alone', () => {
     const item = { musicNames: [track.title], artistNames: ['Lyra'], qqMusicIds: ['00mid'] }
     const result = match.amllEntries(track, [

@@ -29,6 +29,7 @@ QtObject {
     property var lines: []
     property string plainLyrics: ""
     property var plainRecording: null
+    property var pureRecordings: null
     property var translationLines: []
     property var romanizationLines: []
     property bool lookupPending: false
@@ -219,16 +220,21 @@ QtObject {
         return unique
     }
 
-    function clearLyrics() {
+    function clearTimedLyrics() {
         selected = null
         heldLines = null
-        probed = new Set()
-        recordingsById = new Map()
         lines = []
-        plainLyrics = ""
-        plainRecording = null
         translationLines = []
         romanizationLines = []
+    }
+
+    function clearLyrics() {
+        clearTimedLyrics()
+        probed = new Set()
+        recordingsById = new Map()
+        plainLyrics = ""
+        plainRecording = null
+        pureRecordings = null
     }
 
     function sameDuration(previous: real): bool {
@@ -244,7 +250,8 @@ QtObject {
     }
 
     function checkDuration() {
-        if (!sameDuration(lookupDuration) || (plainRecording && !Match.eligible(target, plainRecording))) {
+        if (!sameDuration(lookupDuration) || (plainRecording && !Match.eligible(target, plainRecording))
+                || (pureRecordings && !Match.confidence(target, pureRecordings))) {
             scheduleRefresh()
             return
         }
@@ -281,16 +288,24 @@ QtObject {
         const cached = cache.get(trackKey)
         const restored = cached && cached.duration !== duration ? recheck(cached.selected) : cached?.selected
         if (cached && sameDuration(cached.duration) && (!cached.selected || restored)
-                && (!cached.plainRecording || Match.eligible(target, cached.plainRecording))) {
+                && (!cached.plainRecording || Match.eligible(target, cached.plainRecording))
+                && (!cached.pureRecordings || Match.confidence(target, cached.pureRecordings))) {
             lines = cached.lines
             plainLyrics = cached.plain
             plainRecording = cached.plainRecording
             translationLines = cached.translation
             romanizationLines = cached.romanization
             selected = restored
+            if (restored?.linkedIds.length) {
+                const group = { ids: restored.linkedIds, recordings: restored.recordings }
+                for (const id of group.ids)
+                    recordingsById.set(id, group)
+            }
             lookupPending = false
-            if (selected?.complete || Date.now() - cached.at < 60000)
+            if (selected?.complete || Date.now() - cached.at < 60000) {
+                pureRecordings = cached.pureRecordings
                 return
+            }
         }
         if (readLxCache || fetchOnline)
             lookup.restart()
@@ -306,11 +321,16 @@ QtObject {
     function offer(track: var, confident = true, recordings = []): bool {
         if (!track?.lines?.length)
             return false
+        const sourceIds = track.sourceIds || []
+        const sameRecording = sourceIds.some(id => selected?.linkedIds.includes(id))
+        // Preserve the original match through a timing upgrade, even if the
+        // player briefly changed its duration while the request was pending.
+        const initial = sameRecording ? selected.initiallyConfident : confident
         // A response can arrive after SMTC has refined the track duration.
         const trusted = Match.confidence(target, recordings)
-        if (trusted === null || (!(confident && trusted) && selected?.confident))
+        if (trusted === null || (!(initial && trusted) && selected?.confident))
             return false
-        const quality = Selection.quality(track.lines, duration, confident && trusted)
+        const quality = Selection.quality(track.lines, duration, initial && trusted)
         if (!Selection.inRange(quality, duration) || !Selection.prefer(quality, selected))
             return false
         if (lines.length) {
@@ -327,15 +347,16 @@ QtObject {
             }
         }
         // Carry auxiliary tracks across a timing upgrade only for a shared platform ID.
-        quality.sourceIds = track.sourceIds || []
-        quality.initiallyConfident = quality.confident
+        quality.sourceIds = sourceIds
+        quality.linkedIds = recordingsById.get(sourceIds[0])?.ids || sourceIds
+        quality.initiallyConfident = sourceIds.length ? initial : quality.confident
         quality.recordings = recordings.map(Match.recording)
-        const sameRecording = quality.sourceIds.some(id => selected?.sourceIds?.includes(id))
+        const sharedSource = sourceIds.some(id => selected?.sourceIds.includes(id))
         selected = quality
         lines = track.lines
-        if (track.translation?.length || !sameRecording)
+        if (track.translation?.length || !sharedSource)
             translationLines = track.translation || []
-        if (track.romanization?.length || !sameRecording)
+        if (track.romanization?.length || !sharedSource)
             romanizationLines = track.romanization || []
         plainLyrics = ""
         plainRecording = null
@@ -348,7 +369,7 @@ QtObject {
         if (enabled && trackKey) {
             if (cache.size >= 48 && !cache.has(trackKey))
                 cache.delete(cache.keys().next().value)
-            cache.set(trackKey, { lines, plain: plainLyrics, plainRecording, at: Date.now(), duration, selected,
+            cache.set(trackKey, { lines, plain: plainLyrics, plainRecording, pureRecordings, at: Date.now(), duration, selected,
                 translation: translationLines, romanization: romanizationLines })
         }
     }
@@ -553,20 +574,38 @@ QtObject {
         return lines.length ? ranked.filter(song => Match.confident(target, song)) : ranked
     }
 
-    // Keep all known recording checks for the duration of this lookup.
-    // A later search may return only one of an upload's platform IDs.
+    // All aliases of a recording share one group, even before a provider
+    // supplies its duration. Merge entire groups when a new ID links them.
     function linkRecordings(keys: var, song = null): var {
-        const linked = new Set()
-        if (song)
-            linked.add(song)
+        const previous = recordingsById.get(keys[0])
+        if (!song && previous && keys.every(key => recordingsById.get(key) === previous))
+            return previous.recordings
+        const aliases = new Set(keys)
+        const linked = new Set(song ? [song] : [])
         for (const key of keys) {
-            for (const known of recordingsById.get(key) || [])
-                linked.add(known)
+            const known = recordingsById.get(key)
+            if (known) {
+                known.ids.forEach(id => aliases.add(id))
+                known.recordings.forEach(record => linked.add(record))
+            }
         }
-        const records = Array.from(linked)
-        for (const key of keys)
-            recordingsById.set(key, records)
-        return records
+        const group = { ids: Array.from(aliases), recordings: Array.from(linked) }
+        for (const id of group.ids)
+            recordingsById.set(id, group)
+        if (selected?.sourceIds.some(id => aliases.has(id))) {
+            const updated = recheck(Object.assign({}, selected, {
+                linkedIds: group.ids, recordings: group.recordings.map(Match.recording)
+            }))
+            if (updated)
+                selected = updated
+            else {
+                clearTimedLyrics()
+                lookupPending = true
+            }
+            // An interrupted retry must not resurrect the previous evidence.
+            cache.delete(trackKey)
+        }
+        return group.recordings
     }
 
     function searchNetease() {
@@ -608,7 +647,7 @@ QtObject {
             return
         }
         const song = songs.shift()
-        const recordings = recordingsById.get("ncmMusicId:" + song.id)
+        const recordings = recordingsById.get("ncmMusicId:" + song.id).recordings
         const confident = Match.confidence(target, recordings)
         const next = () => store.tryNetease(songs, api)
         if (confident === null || (!confident && lines.length)) {
@@ -631,9 +670,10 @@ QtObject {
                 if (result)
                     result.sourceIds = ["ncmMusicId:" + song.id]
                 if (result?.pure) {
-                    if (confident && !store.lines.length)
+                    if (!store.lines.length && Match.confidence(store.target, recordings)) {
+                        store.pureRecordings = recordings.map(Match.recording)
                         store.finish()
-                    else
+                    } else
                         next()
                 } else if (store.offer(result, confident, recordings)) {
                     store.finish()
@@ -649,7 +689,7 @@ QtObject {
 
     function readAmll(field: string, id: string, next: var, searched = false) {
         const key = field + ":" + id
-        const recordings = recordingsById.get(key) || []
+        const recordings = recordingsById.get(key)?.recordings || []
         const confident = Match.confidence(target, recordings)
         if (!id || coolingDown("amll") || probed.has(key) || confident === null || (!confident && selected?.confident)) {
             next()
@@ -678,10 +718,13 @@ QtObject {
         readJson("amll", "https://api.amll.dev/v1/lyrics/search?" + queries.shift() + "&pageSize=12", data => {
             const items = data?.data?.items
             const untried = ref => !store.probed.has(ref.field + ":" + ref.id)
-            // Check the whole upload before removing IDs already tried. A
-            // second ID must not bypass a provider's recording check.
-            const entries = Match.amllEntries(store.target, items).filter(entry => {
-                const recordings = store.linkRecordings(entry.ids.map(ref => ref.field + ":" + ref.id))
+            // Link the whole page before ranking. A later upload may add a
+            // constraint through a QQ mid or an ID we already probed.
+            const uploads = Match.amllEntries(store.target, items)
+            for (const upload of uploads)
+                store.linkRecordings(upload.linkedIds)
+            const entries = uploads.filter(entry => {
+                const recordings = store.recordingsById.get(entry.linkedIds[0]).recordings
                 entry.confident = Match.confidence(store.target, recordings)
                 return entry.confident !== null && (entry.confident || !store.selected?.confident) && entry.ids.some(untried)
             })

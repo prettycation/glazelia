@@ -206,6 +206,42 @@ test('cached NetEase and linked AMLL timing must still match the recording', () 
     }
 })
 
+function checkAmllRetry(linked) {
+    let now = 0
+    const s = fixture({ Date: { now: () => now } })
+    s.lookup.restart = () => s.startOnline()
+    s.refresh()
+    s.reply('cloudsearch', search(ncm(10, 97000)))
+    if (linked) {
+        s.reply('v1?id=10', { lrc: { lyric: line } })
+        s.reply('ncmMusicId=10', null, 404)
+        s.replyRpc('DoSearchForQQMusicLite', null)
+        s.reply('smartbox', null)
+        s.reply('lyrics/search', { data: { items: [{ ...upload, ncmMusicIds: [10], qqMusicIds: ['m21'] }] } })
+        s.reply('qqMusicId=m21', ttml)
+    } else {
+        s.reply('v1?id=10', { yrc: { lyric: yrc } })
+    }
+    assert.equal(s.selected.complete, true)
+    now = 61000
+    s.duration = 101
+    s.refresh()
+    s.reply('cloudsearch', null, 429)
+    s.reply('musicu.fcg', null, 429)
+    s.reply('lyrics/search', { data: { items: [{ ...upload, ncmMusicIds: [10] }] } })
+    s.reply('ncmMusicId=10', ttml)
+    assert.equal(s.selected.confident, false)
+    assert.equal(s.selected.complete, false)
+    s.reply('man=yes', null, 429)
+    s.duration = 104
+    s.refresh()
+    assert.equal(s.lines.length, 0)
+    assert.ok(s.request)
+}
+
+test('an AMLL retry after a native cache hit keeps the recording check', () => checkAmllRetry(false))
+test('an AMLL retry after a cache hit under another ID keeps the recording check', () => checkAmllRetry(true))
+
 test('a temporary duration correction does not permanently demote a trusted fallback', () => {
     const s = fixture({ lookupDuration: 100 })
     s.startOnline()
@@ -226,6 +262,34 @@ test('a temporary duration correction does not permanently demote a trusted fall
     assert.match(s.request.url, /lyrics\/search/)
     assert.equal(s.lines, rows)
 })
+
+function checkTimingRecovery(upgrade) {
+    const s = fixture({ lookupDuration: 100 })
+    s.startOnline()
+    s.reply('cloudsearch', search(ncm(10, 97000)))
+    if (upgrade)
+        s.reply('v1?id=10', { lrc: { lyric: line } })
+    s.duration = 101
+    s.checkDuration()
+    if (upgrade) {
+        s.reply('ncmMusicId=10', ttml)
+    } else {
+        s.reply('v1?id=10', { yrc: { lyric: yrc } })
+        s.reply('ncmMusicId=10', null, 404)
+    }
+    assert.equal(s.selected.confident, false)
+    assert.equal(s.wordTimed(s.lines), true)
+    s.duration = 100
+    s.checkDuration()
+    s.replyRpc('DoSearchForQQMusicLite', qq)
+    s.replyRpc('GetPlayLyricInfo', null)
+    s.reply('songmid=m21', { lyric: line })
+    assert.equal(s.wordTimed(s.lines), true)
+    assert.equal(s.selected.complete, true)
+}
+
+test('a same-ID timing upgrade during a temporary duration change can regain trust', () => checkTimingRecovery(true))
+test('a first YRC response during a temporary duration change can regain trust', () => checkTimingRecovery(false))
 
 test('a small duration update rechecks LX coverage without interrupting a valid lookup', () => {
     const s = fixture()
@@ -329,6 +393,39 @@ test('a trusted pure-music verdict stops a miss but never clears existing lyrics
             assert.equal(s.lookupPending, false)
             assert.equal(s.request, null)
         }
+    }
+})
+
+test('a pending pure-music verdict must still match before stopping the search', () => {
+    for (const duration of [101, 104]) {
+        const s = fixture({ lookupDuration: 100 })
+        s.startOnline()
+        s.reply('cloudsearch', search(ncm(10, 97000), ncm(11, 104000)))
+        s.duration = duration
+        s.checkDuration()
+        s.reply('v1?id=10', { pureMusic: true })
+        s.reply('v1?id=11', { yrc: { lyric: yrc } })
+        assert.equal(s.selected.complete, true)
+    }
+})
+
+test('a duration correction invalidates both active and cached pure-music verdicts', () => {
+    for (const cached of [false, true]) {
+        const s = fixture()
+        s.scheduleRefresh = () => s.refresh()
+        s.lookup.restart = () => s.startOnline()
+        s.refresh()
+        s.reply('cloudsearch', search(ncm(10, 97000)))
+        s.reply('v1?id=10', { pureMusic: true })
+        assert.equal(s.request, null)
+        s.duration = 104
+        if (cached)
+            s.refresh()
+        else
+            s.checkDuration()
+        s.reply('cloudsearch', search(ncm(11, 104000)))
+        s.reply('v1?id=11', { yrc: { lyric: yrc } })
+        assert.equal(s.selected.complete, true)
     }
 })
 
@@ -716,17 +813,24 @@ test('QQ drops a mid when its own detail confirms a different recording', () => 
 const sparseQQ = qqSearch({ ...qqSong, id: undefined, interval: undefined })
 const upload = { musicNames: ['Sample'], artistNames: ['Lyra'] }
 
+function afterQQDetail(interval) {
+    const s = fixture({ preferredSource: 'qq' })
+    const rows = s.parseLrc(line)
+    s.offer({ lines: rows })
+    s.startOnline()
+    s.replyRpc('DoSearchForQQMusicLite', sparseQQ)
+    s.replyRpc('get_song_detail_yqq', rpc({ track_info: { ...qqSong, interval } }))
+    s.reply('cloudsearch', null)
+    assert.equal(s.lines, rows)
+    return s
+}
+
 test('AMLL search cannot upgrade trusted lyrics using any ID of a rejected or tentative QQ upload', () => {
     for (const interval of [130, 104]) {
         for (const ids of [{ qqMusicIds: ['m21'] }, { qqMusicIds: [21] },
             { ncmMusicIds: [10], qqMusicIds: [21, 'm21'] }]) {
-            const s = fixture({ preferredSource: 'qq' })
-            const rows = s.parseLrc(line)
-            s.offer({ lines: rows })
-            s.startOnline()
-            s.replyRpc('DoSearchForQQMusicLite', sparseQQ)
-            s.replyRpc('get_song_detail_yqq', rpc({ track_info: { ...qqSong, interval } }))
-            s.reply('cloudsearch', null)
+            const s = afterQQDetail(interval)
+            const rows = s.lines
             s.reply('lyrics/search', { data: { items: [{ ...upload, ...ids }] } })
             if (s.request?.url.includes('lyrics/get'))
                 s.reply('lyrics/get', ttml)
@@ -735,6 +839,66 @@ test('AMLL search cannot upgrade trusted lyrics using any ID of a rejected or te
             s.reply('qqMusicId=m22', ttml)
             assert.equal(s.selected.complete, true)
         }
+    }
+})
+
+test('overlapping AMLL uploads share recording checks in either order', () => {
+    const first = { ...upload, ncmMusicIds: [10] }
+    const linked = { ...first, qqMusicIds: ['m21'] }
+    for (const items of [[first, linked], [linked, first]]) {
+        const s = afterQQDetail(130)
+        const rows = s.lines
+        s.reply('lyrics/search', { data: { items } })
+        if (s.request?.url.includes('lyrics/get'))
+            s.reply('ncmMusicId=10', ttml)
+        assert.equal(s.lines, rows)
+        s.reply('lyrics/search', { data: { items: [{ ...upload, qqMusicIds: ['m22'] }] } })
+        s.reply('qqMusicId=m22', ttml)
+        assert.equal(s.selected.complete, true)
+    }
+})
+
+test('a new recording conflict reaches a QQ mid linked earlier by numeric ID', () => {
+    const s = fixture({ preferredSource: 'qq' })
+    const rows = s.parseLrc(line)
+    s.offer({ lines: rows })
+    s.startOnline()
+    s.replyRpc('DoSearchForQQMusicLite', qqSearch({ ...qqSong, id: 22, mid: 'm22' }, qqSong))
+    s.replyRpc('GetPlayLyricInfo', null, 429)
+    s.reply('qqMusicId=m22', null, 404)
+    s.reply('qqMusicId=22', null, 404)
+    s.reply('cloudsearch', search(ncm(10, 130000)))
+    s.reply('lyrics/search', { data: { items: [{ ...upload, ncmMusicIds: [10], qqMusicIds: [21] }] } })
+    s.reply('lyrics/search', { data: { items: [{ ...upload, qqMusicIds: ['m21'] }] } })
+    if (s.request?.url.includes('lyrics/get'))
+        s.reply('qqMusicId=m21', ttml)
+    assert.equal(s.lines, rows)
+    assert.match(s.request.url, /krcs\.kugou/)
+})
+
+test('QQ metadata revalidates already displayed AMLL lines before fallback selection', () => {
+    for (const interval of [130, 104]) {
+        const s = fixture({ preferredSource: 'amll' })
+        s.startOnline()
+        s.reply('lyrics/search', { data: { items: [{ ...upload, qqMusicIds: ['m21'] }] } })
+        s.reply('qqMusicId=m21', { status: 200, data: { lyrics:
+            '<tt><body><p begin="1s">甲乙</p><p begin="80s">丙丁</p></body></tt>' } })
+        assert.equal(s.lines.length, 2)
+        assert.equal(s.selected.confident, true)
+        s.replyRpc('DoSearchForQQMusicLite', qqSearch({ ...qqSong, interval }))
+        if (interval === 130) {
+            assert.equal(s.lines.length, 0)
+            assert.equal(s.selected, null)
+        } else {
+            assert.equal(s.lines.length, 2)
+            assert.equal(s.selected.confident, false)
+        }
+        s.reply('smartbox', null)
+        s.reply('cloudsearch', null)
+        s.reply('man=yes', null, 429)
+        if (interval === 130)
+            s.reply('lrclib.net', [{ trackName: 'Sample', artistName: 'Lyra', duration: 100, syncedLyrics: words }])
+        assert.equal(s.cache.get(s.trackKey).selected.complete, interval === 130)
     }
 })
 
