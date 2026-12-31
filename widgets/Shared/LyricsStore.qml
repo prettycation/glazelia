@@ -251,12 +251,20 @@ QtObject {
             lines = []
         }
         const cached = cache.get(trackKey)
-        if (cached && sameDuration(cached.duration)) {
+        if (cached && sameDuration(cached.duration)
+                && (!cached.selected || Selection.inRange(cached.selected, duration))) {
             lines = cached.lines
             plainLyrics = cached.plain
             translationLines = cached.translation
             romanizationLines = cached.romanization
-            selected = cached.selected
+            const previous = cached.selected
+            if (previous && cached.duration !== duration) {
+                const updated = Selection.quality(lines, duration, previous.confident)
+                updated.sourceIds = previous.sourceIds
+                selected = updated
+            } else {
+                selected = previous
+            }
             lookupPending = false
             if (selected?.complete || Date.now() - cached.at < 60000)
                 return
@@ -285,7 +293,8 @@ QtObject {
                 const next = track.lines.find(line => line.at > now)
                 const previousNext = displayLines.find(line => line.at > now)
                 holdStart = now
-                holdEnd = Math.min(next?.at ?? Infinity, previousNext?.at ?? Infinity, duration > 0 ? duration : Infinity)
+                holdEnd = Math.min(next?.at ?? Infinity, previousNext?.at ?? Infinity,
+                    heldLines ? holdEnd : Infinity, duration > 0 ? duration : Infinity)
                 if (Number.isFinite(holdEnd) && holdEnd > now)
                     heldLines = displayLines
             }
@@ -707,22 +716,23 @@ QtObject {
             if (limited(blocked))
                 return
             const detail = QQ.normalize(QQ.result(data)?.track_info, song)
-            if (detail?.mid === song.mid && !Match.assess(store.target, detail)) {
-                // QQ confirmed a different recording. Neither the old web
-                // endpoint nor AMLL may reuse this mid.
-                next()
-                return
-            }
-            if (!detail?.id || detail.mid !== song.mid || !Match.confident(store.target, detail)) {
-                if (!confident && store.lines.length)
+            if (detail?.mid === song.mid) {
+                // A conflicting recording rules out every fallback for this mid.
+                if (!Match.assess(store.target, detail)) {
                     next()
-                else
-                    legacy()
-                return
+                    return
+                }
+                confident = Match.confident(store.target, detail)
+                if (confident && detail.id) {
+                    Object.assign(song, detail)
+                    nativeLyrics()
+                    return
+                }
             }
-            Object.assign(song, detail)
-            confident = true
-            nativeLyrics()
+            if (!confident && store.lines.length)
+                next()
+            else
+                legacy()
         }, referer, QQ.detailBody(song.mid))
     }
 

@@ -137,6 +137,47 @@ test('a complete native response stops lookup and is reused only for a matching 
     assert.equal(s.lines.length, 0)
 })
 
+test('cached timing is rechecked at the current duration without resetting the retry window', () => {
+    let now = 0
+    let retries = 0
+    const s = fixture({ Date: { now: () => now } })
+    s.lookup.restart = () => retries++
+    const track = { lines: s.parseLrc(words.replace('01:20', '01:00')), sourceIds: ['qqMusicId:m21'] }
+    assert.equal(s.offer(track), true)
+    s.finish()
+    const cached = s.cache.get(s.trackKey)
+    assert.equal(cached.selected.end, 60.55)
+    s.duration = 104
+    now = 59999
+    s.refresh()
+    assert.equal(s.lines, track.lines)
+    assert.equal(s.selected.complete, false)
+    assert.equal(s.selected.confident, true)
+    assert.deepEqual(s.selected.sourceIds, track.sourceIds)
+    assert.equal(cached.selected.complete, true)
+    assert.equal(retries, 0)
+    now = 60000
+    s.refresh()
+    assert.equal(retries, 1)
+})
+
+test('a shorter duration cannot promote tentative lyrics or restore out-of-range cues', () => {
+    const s = fixture()
+    s.offer({ lines: s.parseLrc(words) }, false)
+    s.finish()
+    s.duration = 96
+    s.refresh()
+    assert.equal(s.selected.confident, false)
+    assert.equal(s.selected.complete, false)
+    s.duration = 100
+    s.offer({ lines: s.parseLrc(words.replace('01:20', '01:48')) })
+    s.finish()
+    s.duration = 96
+    s.refresh()
+    assert.equal(s.lines.length, 0)
+    assert.equal(s.selected, null)
+})
+
 test('LX examines linked IDs offline and a manual file retains absolute priority', () => {
     const s = fixture({ fetchOnline: false })
     s.resolveCache({ candidates: [{ lyric: line }, { lyric: words, translation: line, romanization: line }] })
@@ -246,6 +287,39 @@ test('a preview cannot suppress the full recording or stop the lookup', () => {
     s.reply('ncmMusicId=10', ttml)
     assert.equal(s.selected.complete, true)
     assert.equal(s.request, null)
+})
+
+test('a late LX excerpt cannot hide a longer fallback or stop online lookup', () => {
+    const options = { duration: 200, target: { ...target, duration: 200 } }
+    const fallback = { lyric: Array.from({ length: 23 }, (_, i) => {
+        const at = 5 * (i + 1)
+        return `[0${Math.floor(at / 60)}:${String(at % 60).padStart(2, '0')}]甲乙`
+    }).join('\n') }
+    for (const end of ['02:40', '03:15']) {
+        const excerpt = { lyric: words.replace('00:01', '02:30').replace('01:20', end) }
+        for (const candidates of [[fallback, excerpt], [excerpt, fallback]]) {
+            const s = fixture(options)
+            s.resolveCache({ candidates })
+            assert.equal(s.lines.length, 23)
+            assert.equal(s.selected.complete, false)
+            assert.ok(s.request.url.includes('cloudsearch'))
+        }
+        const solo = fixture(options)
+        solo.resolveCache(excerpt)
+        assert.equal(solo.selected.complete, true)
+        assert.equal(solo.request, null)
+    }
+})
+
+test('a single long line cannot block a full track when text length and span disagree', () => {
+    const row = { lyric: '[00:01]甲乙丙丁戊己庚辛壬癸' }
+    const full = { lyric: words }
+    for (const candidates of [[row, full], [full, row]]) {
+        const s = fixture()
+        s.resolveCache({ candidates })
+        assert.equal(s.selected.complete, true)
+        assert.equal(s.lines.length, 2)
+    }
 })
 
 test('a stronger metadata match can replace weak timing and skip weak upgrades', () => {
@@ -466,6 +540,27 @@ test('QQ can still use the original mid when the detail service has no matching 
         s.reply('songmid=m21', { lyric: Qt.btoa(line) })
         assert.equal(s.lines[0].words, '甲乙')
         s.reply('qqMusicId=m21', null)
+        assert.ok(s.request.url.includes('lyrics/search'))
+    }
+})
+
+test('same-mid QQ details can lower confidence before legacy and AMLL fallbacks', () => {
+    for (const trusted of [true, false]) {
+        const s = fixture({ remainingSources: ['amll', 'kugou'] })
+        const rows = s.parseLrc(line)
+        if (trusted)
+            s.offer({ lines: rows })
+        s.searchQQ()
+        s.replyRpc('DoSearchForQQMusicLite', qqSearch({ ...qqSong, id: undefined, interval: undefined }))
+        s.replyRpc('get_song_detail_yqq', rpc({ track_info: { ...qqSong, interval: 104 } }))
+        if (trusted) {
+            assert.equal(s.lines, rows)
+        } else {
+            s.reply('songmid=m21', null)
+            s.reply('qqMusicId=m21', ttml)
+            assert.equal(s.selected.confident, false)
+            assert.equal(s.selected.complete, false)
+        }
         assert.ok(s.request.url.includes('lyrics/search'))
     }
 })
@@ -694,6 +789,17 @@ test('repeated lines release at the first cue and an LX batch displays the winne
     s.resolveCache({ candidates: [{ lyric: line }, { lyric: repeated }] })
     assert.equal(s.heldLines, null)
     assert.equal(s.displayLines[0].estimated, false)
+})
+
+test('consecutive upgrades cannot postpone the first pending cue', () => {
+    const s = fixture({ MediaStore: { playhead: 10 } })
+    s.offer({ lines: s.parseLrc(line.replace('01:20', '00:30')) })
+    s.offer({ lines: s.parseLrc(words + '\n[00:15]甲乙') })
+    assert.equal(s.holdEnd, 15)
+    s.offer({ lines: s.parseLrc(words + '\n[00:25]<0,400>甲<400,500>乙') })
+    assert.equal(s.lines[1].at, 25)
+    assert.equal(s.displayLines[1].at, 30)
+    assert.equal(s.holdEnd, 15)
 })
 
 test('a refused provider keeps known AMLL IDs and cools down for five minutes across tracks', () => {

@@ -58,8 +58,7 @@ function inRange(sample, duration) {
 }
 
 function truncated(sample, reference) {
-    // Compare the first-to-last vocal span only against another lyric, allowing long intros.
-    return sample.end < reference.end * .6 || sample.span < reference.span * .6 || sample.chars < reference.chars * .5
+    return sample.span < reference.span * .6 || sample.chars < reference.chars * .5
 }
 
 // Keep the first usable fallback on ties. Compare the full recording before
@@ -67,13 +66,17 @@ function truncated(sample, reference) {
 function prefer(candidate, current) {
     if (!current?.chars)
         return true
+    // A late excerpt can reach the end of the recording with very little text.
+    // Use the duration threshold to break ties when span and text disagree.
+    const candidateCut = truncated(candidate, current)
+    const currentCut = truncated(current, candidate)
     if (candidate.short !== current.short)
-        return !candidate.short
+        return candidateCut !== currentCut ? currentCut : !candidate.short
     if (candidate.confident !== current.confident)
         return candidate.confident
-    if (truncated(candidate, current))
+    if (candidateCut || candidate.end < current.end * .6)
         return false
-    if (truncated(current, candidate))
+    if (currentCut || current.end < candidate.end * .6)
         return true
     if (candidate.complete !== current.complete)
         return candidate.complete

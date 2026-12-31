@@ -69,6 +69,19 @@ test('a translated title and a catalog artist alias together require a one-secon
     assert.equal(match.confident(track, { ...song, title: track.title, duration: 91 }), true)
 })
 
+test('Mandarin and Cantonese editions are distinct from translated titles', () => {
+    const song = title => ({ title, artists: ['Lyra'], duration: 100 })
+    for (const [title, other] of [
+        ['Sample (国语版)', 'Sample (粤语版)'],
+        ['Sample (國語版)', 'Sample (粵語版)'],
+        ['Sample (普通话版)', 'Sample'],
+        ['主题曲 (Mandarin Version)', '主题曲 (Cantonese Version)']
+    ]) {
+        assert.equal(match.assess(song(title), song(other)), null, title)
+    }
+    assert.equal(match.confident(song('主题曲 (Main Theme)'), song('Main Theme')), true)
+})
+
 test('artist aliases must belong to a single credited singer', () => {
     const group = { ...track, artists: [{ name: 'Group', aliases: ['Lyra', 'Nova'] }] }
     assert.equal(pick(group, { ...track, artists: ['Lyra', 'Nova'] }), undefined)

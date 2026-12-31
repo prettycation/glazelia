@@ -108,7 +108,7 @@ function similarity(left, right) {
 }
 
 function version(title) {
-    const tags = clean(title).match(/\b(?:inst(?:rumental)?|off[\s-]*vocal|karaoke|backing track|live|remix|mix|cover|acoustic|demo|unplugged|radio edit|sped up|slowed|tv[\s-]*(?:size|ver)|(?:japanese|chinese|english|korean|jp|en|cn|kr)\s+ver(?:sion)?)\b|伴奏|[纯純]音[乐樂]|翻唱|[现現][场場]|日[语語]版|中文版|英文版|[韩韓][语語]版|カラオケ/g)
+    const tags = clean(title).match(/\b(?:inst(?:rumental)?|off[\s-]*vocal|karaoke|backing track|live|remix|mix|cover|acoustic|demo|unplugged|radio edit|sped up|slowed|tv[\s-]*(?:size|ver)|(?:japanese|chinese|mandarin|cantonese|english|korean|jp|en|cn|kr)\s+ver(?:sion)?)\b|伴奏|[纯純]音[乐樂]|翻唱|[现現][场場]|[日国國粤粵韩韓][语語]版|普通[话話]版|中文版|英文版|カラオケ/g)
     return (tags || []).map(tag => key(tag.replace(/version$/, "ver"))).sort().join("|")
 }
 
