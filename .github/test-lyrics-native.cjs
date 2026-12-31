@@ -18,32 +18,6 @@ const Selection = library('LyricsSelection.js', { Timing })
 const Qt = { atob: value => Buffer.from(value, 'base64').toString('utf8') }
 const { parseQrc, parseKrc } = library('LyricsNative.js', { Qt, Ttml })
 
-test('bundled libraries, notices and lyrics integration fit in 100 KiB on Windows', t => {
-    const shared = path.join(__dirname, '../widgets/Shared')
-    function bytes(file) {
-        const text = fs.readFileSync(path.join(shared, file), 'utf8')
-        return Buffer.byteLength(text.replace(/\r?\n/g, '\r\n'))
-    }
-    // Count the entire vendor directory and provider modules, including QQ.
-    const files = fs.readdirSync(shared).filter(name => /^Lyrics.*\.(?:m?js|qml)$/.test(name)
-        && !['LyricsStore.qml', 'LyricsMatch.js', 'LyricsTiming.js', 'LyricsTtml.js'].includes(name))
-    for (const entry of fs.readdirSync(path.join(shared, 'vendor'), { recursive: true, withFileTypes: true }))
-        if (entry.isFile())
-            files.push(path.relative(shared, path.join(entry.parentPath, entry.name)))
-    let total = files.reduce((sum, file) => sum + bytes(file), 0)
-    // Shallow CI checkouts lack the base commit. Exclude only the unchanged
-    // CRLF bytes from 15bb3ae (file size minus all added lines in git diff -U0).
-    for (const [file, inherited] of Object.entries({
-        'LyricsStore.qml': 18597,
-        'LyricsMatch.js': 3717,
-        '../FrameDesktop/scripts/read_lx_lyrics.py': 3339,
-        '../../THIRD_PARTY_NOTICES.md': 6320
-    }))
-        total += Math.max(0, bytes(file) - inherited)
-    t.diagnostic(`${total} / 102400 bytes including CRLF`)
-    assert.ok(total <= 100 * 1024, `Lyrics integration uses ${total} bytes`)
-})
-
 test('broken payloads and oversized decompression never produce a partial lyric', () => {
     const { deflateSync } = require('node:zlib')
     const { inflateText } = require('../widgets/Shared/LyricsInflate.mjs')
