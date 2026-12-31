@@ -120,52 +120,92 @@ QtObject {
         return false
     }
 
+    // A full save after an incomplete read would shadow the missing settings with defaults on the next start.
+    property bool _readFailed: false
+
     function set(key: string, value: var) {
         this[key] = value
+        save(false)
+    }
+
+    function save(verify: bool): bool {
+        if (_readFailed || file === "")
+            return false
         const saved = {}
         for (const name of keys)
             saved[name] = this[name]
-        FileStore.write(file, JSON.stringify(saved, null, 2))
+        const text = JSON.stringify(saved, null, 2)
+        if (!FileStore.write(file, text))
+            return false
+        if (verify && FileStore.read(file) !== text) {
+            _readFailed = true
+            console.warn("yasbelestia: Could not verify " + file + ". Settings will not be saved.")
+            return false
+        }
+        return true
     }
 
     function parse(path: string): var {
+        const raw = FileStore.read(path).trim()
+        if (path === oldPinFile)
+            return raw === "true" || raw === "false" ? { mediaPinned: raw === "true" } : null
+        if (path === oldSchemeFile) {
+            const parts = raw.split(/\s+/)
+            return parts.length === 2 && /^scheme-[\w-]+$/.test(parts[0]) && ["dark", "light"].includes(parts[1])
+                ? { scheme: parts[0], schemeMode: parts[1] } : null
+        }
         try {
-            return JSON.parse(FileStore.read(path) || "{}")
+            const values = JSON.parse(raw)
+            return values && typeof values === "object" && !Array.isArray(values) ? values : null
         } catch (e) {
-            console.warn("yasbelestia: " + path + " could not be read:", e.message)
-            return {}
+            return null
         }
     }
 
-    property Process removeOld: Process {
-        command: ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
-            "Remove-Item -LiteralPath \"$env:LOCALAPPDATA/YASB/yasbelestia.json\", \"$env:LOCALAPPDATA/YASB/yasbelestia-settings.json\", \"$env:LOCALAPPDATA/YASB/yasbelestia-media-pin.txt\", \"$env:LOCALAPPDATA/YASB/yasbelestia-holidays.json\", '"
-            + oldSchemeFile.replace(/'/g, "''") + "' -ErrorAction SilentlyContinue; exit 0"]
-    }
+    property Process removeOld: Process {}
 
     Component.onCompleted: {
         check.run()
-        const oldScheme = !FileStore.exists(oldSchemeFile) ? [] : FileStore.read(oldSchemeFile).trim().split(/\s+/)
-        const moving = FileStore.exists(oldFile) || FileStore.exists(oldSettingsFile) || FileStore.exists(oldPinFile)
-            || oldScheme.length === 2
-        const saved = Object.assign(moving ? parse(oldSettingsFile) : {}, moving ? parse(oldFile) : {},
-            oldScheme.length === 2 ? { scheme: oldScheme[0], schemeMode: oldScheme[1] } : {}, parse(file))
-        if (FileStore.exists(oldPinFile))
-            saved.mediaPinned = FileStore.read(oldPinFile).trim() === "true"
+        const saved = {}
+        const moved = []
+        // Newer values win, even if cleanup left an old pin or scheme behind.
+        for (const path of [oldSettingsFile, oldFile, oldSchemeFile, oldPinFile, file]) {
+            if (!path || !FileStore.exists(path))
+                continue
+            const values = parse(path)
+            if (!values) {
+                _readFailed = true
+                console.warn("yasbelestia: " + path + " could not be read. Settings will not be saved.")
+                continue
+            }
+            for (const key of keys) {
+                if (values[key] === undefined)
+                    continue
+                if (typeof values[key] === typeof this[key] && Array.isArray(values[key]) === Array.isArray(this[key]))
+                    saved[key] = values[key]
+                else {
+                    _readFailed = true
+                    console.warn("yasbelestia: Invalid " + key + " in " + path + ". Settings will not be saved.")
+                }
+            }
+            if (path !== file)
+                moved.push(FileStore.resolve(path))
+        }
         const migrateWallpaperKey = saved.wiriWallpaperShortcutMigrated !== true
             && saved.wiriWallpapersHotkey === "alt+shift+b"
         if (migrateWallpaperKey)
             saved.wiriWallpapersHotkey = hotkeyDefaults.wiriWallpapersHotkey
         saved.wiriWallpaperShortcutMigrated = true
         for (const key of keys) {
-            if (typeof saved[key] === typeof this[key])
+            if (saved[key] !== undefined)
                 this[key] = saved[key]
         }
-        // Written to the new file first, so the old ones go only once it holds them
-        if ((moving || migrateWallpaperKey) && file !== "") {
-            set("resume", resume)
-            if (moving && FileStore.exists(file))
-                removeOld.run()
+        if (moved.length > 0 || migrateWallpaperKey) {
+            if (!save(true) || moved.length === 0)
+                return
+            removeOld.command = ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", "Remove-Item -LiteralPath "
+                + moved.map(path => `'${path.replace(/'/g, "''")}'`).join(", ") + " -ErrorAction SilentlyContinue; exit 0"]
+            removeOld.run()
         }
     }
 }
