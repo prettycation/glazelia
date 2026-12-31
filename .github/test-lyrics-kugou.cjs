@@ -91,8 +91,9 @@ test('KuGou rejects contradictory recording metadata and unusable lyric identifi
     assert.equal(Kugou.candidate(answer, song), null)
     const match = { ...choice, hash: 'a10', singer: 'Alpha / Beta', song: 'Count', duration: 90500 }
     const pair = Kugou.candidate({ status: 200, candidates: [...invalid, match] }, song)
-    assert.deepEqual(structuredClone(pair), { id: '101', accessKey: 'aB3' })
-    assert.deepEqual(Kugou.candidate({ status: 200, candidates: [choice] }, song), pair)
+    assert.deepEqual(structuredClone(pair), { id: '101', accessKey: 'aB3', recording: { ...target, duration: 90.5 } })
+    const bare = Kugou.candidate({ status: 200, candidates: [choice] }, song)
+    assert.deepEqual(structuredClone(bare), { id: '101', accessKey: 'aB3', recording: target })
     for (const fmt of ['krc', 'lrc']) {
         const url = new URL(Kugou.downloadUrl(pair, fmt))
         assert.equal(url.origin + url.pathname, 'https://lyrics.kugou.com/download')

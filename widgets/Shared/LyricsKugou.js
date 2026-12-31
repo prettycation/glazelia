@@ -150,7 +150,7 @@ function candidate(data, song, target = song, probed = null) {
         // A catalogue match and an index match can each be within tolerance
         // and still refer to a recording too far from the playing track.
         if (Match.assess(song, actual) && (confident ? Match.confident(target, actual) : Match.rank(target, [actual]).length))
-            return pair
+            return { id: pair.id, accessKey: pair.accessKey, recording: actual }
     }
     return null
 }

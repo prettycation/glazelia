@@ -78,6 +78,8 @@ function fixture(options = {}) {
         neteaseApi: '', request: null, lookupPending: true, retryLocalCache: false, ...options
     })
     s.store = s
+    const metadata = s.target
+    Object.defineProperty(s, 'target', { get: () => ({ ...metadata, duration: s.duration }) })
     Object.defineProperty(s, 'displayLines', { get: () =>
         s.heldLines || Timing.prepare(s.lines, s.romanizationLines, s.duration) })
     vm.runInContext(functions + '\nfunction expire() {' + timeout + '}', s, { filename: 'LyricsStore.qml' })
@@ -178,6 +180,73 @@ test('a shorter duration cannot promote tentative lyrics or restore out-of-range
     assert.equal(s.selected, null)
 })
 
+test('cached NetEase and linked AMLL timing must still match the recording', () => {
+    for (const linked of [false, true]) {
+        let now = 0
+        const s = fixture({ Date: { now: () => now } })
+        s.startOnline()
+        s.reply('cloudsearch', search(ncm(10, 97000)))
+        s.reply('v1?id=10', linked ? { lrc: { lyric: line } } : { yrc: { lyric: yrc } })
+        if (linked)
+            s.reply('ncmMusicId=10', ttml)
+        assert.equal(s.selected.complete, true)
+        let retries = 0
+        s.lookup.restart = () => retries++
+        now = 61000
+        s.duration = 101
+        s.refresh()
+        assert.equal(s.selected.confident, false)
+        assert.equal(s.selected.complete, false)
+        assert.equal(retries, 1)
+        s.duration = 104
+        s.refresh()
+        assert.equal(s.lines.length, 0)
+        assert.equal(s.selected, null)
+        assert.equal(retries, 2)
+    }
+})
+
+test('a temporary duration correction does not permanently demote a trusted fallback', () => {
+    const s = fixture({ lookupDuration: 100 })
+    s.startOnline()
+    s.reply('cloudsearch', search(ncm(10, 97000)))
+    s.reply('v1?id=10', { lrc: { lyric: line } })
+    const rows = s.lines
+    const pending = s.request
+    for (const duration of [101, 100]) {
+        s.duration = duration
+        s.checkDuration()
+        assert.equal(s.request, pending)
+        assert.equal(s.selected.confident, duration === 100)
+    }
+    s.reply('ncmMusicId=10', null)
+    s.replyRpc('DoSearchForQQMusicLite', qqSearch({ ...qqSong, interval: 104 }))
+    s.reply('smartbox', null)
+    s.reply('lyrics/search', { data: { items: [{ ...upload, qqMusicIds: ['m21'] }] } })
+    assert.match(s.request.url, /lyrics\/search/)
+    assert.equal(s.lines, rows)
+})
+
+test('a small duration update rechecks LX coverage without interrupting a valid lookup', () => {
+    const s = fixture()
+    s.refresh()
+    s.resolveCache({ lyric: words.replace('01:20', '01:00') })
+    assert.equal(s.selected.complete, true)
+    const changed = qml.match(/onTargetChanged: \{([\s\S]*?)\n    \}/)[1]
+    let scheduled = 0
+    s.scheduleRefresh = () => { scheduled++; s.refresh() }
+    s.duration = 104
+    vm.runInContext(changed, s)
+    assert.equal(s.selected.complete, false)
+    assert.equal(s.lines.length, 2)
+    s.startOnline()
+    const pending = s.request
+    s.duration = 104.01
+    vm.runInContext(changed, s)
+    assert.equal(s.request, pending)
+    assert.equal(scheduled, 1)
+})
+
 test('LX examines linked IDs offline and a manual file retains absolute priority', () => {
     const s = fixture({ fetchOnline: false })
     s.resolveCache({ candidates: [{ lyric: line }, { lyric: words, translation: line, romanization: line }] })
@@ -212,6 +281,23 @@ test('a paused LX hit stays visible through resume, timeouts, rate limiting and 
     assert.equal(s.request, null)
     assert.equal(s.lines, rows)
     assert.equal(s.cache.get('key').lines, rows)
+})
+
+test('resuming an empty lookup shows loading only until a fallback is available', () => {
+    for (const kind of ['empty', 'timed', 'plain']) {
+        const s = fixture({ playing: false })
+        if (kind === 'plain')
+            s.plainLyrics = '甲乙'
+        s.resolveCache({ lyric: kind === 'timed' ? line : '' })
+        assert.equal(s.lookupPending, false)
+        s.playing = true
+        s.startOnline()
+        assert.ok(s.request)
+        assert.equal(s.lookupPending, kind === 'empty')
+        s.reply('cloudsearch', search(ncm(10)))
+        s.reply('v1?id=10', { lrc: { lyric: line } })
+        assert.equal(s.lookupPending, false)
+    }
 })
 
 test('AMLL broadens an empty search and skips IDs already tried', () => {
@@ -276,6 +362,32 @@ test('LRCLIB and Kuwo remain available after complete misses', () => {
     assert.equal(s.request, null)
 })
 
+test('a failed upgrade preserves cached LRCLIB text until a replacement arrives', () => {
+    let now = 0
+    const s = fixture({ Date: { now: () => now } })
+    const plain = text => [{ trackName: 'Sample', artistName: 'Lyra', duration: 100, plainLyrics: text }]
+    s.searchLrclib()
+    s.reply('lrclib.net', plain('甲乙'))
+    s.reply('search.kuwo.cn', null)
+    now = 60000
+    s.refresh()
+    assert.equal(s.plainLyrics, '甲乙')
+    s.startOnline()
+    for (let i = 0; s.request && i < 15; i++)
+        s.request.reply(null, 503)
+    assert.equal(s.request, null)
+    assert.equal(s.plainLyrics, '甲乙')
+    assert.equal(s.cache.get(s.trackKey).plain, '甲乙')
+    for (const [text, expected] of [['   ', '甲乙'], ['丙丁', '丙丁']]) {
+        s.searchLrclib()
+        s.reply('lrclib.net', plain(text))
+        s.reply('search.kuwo.cn', null)
+        assert.equal(s.cache.get(s.trackKey).plain, expected)
+    }
+    s.offer({ lines: s.parseLrc(words) })
+    assert.equal(s.plainLyrics, '')
+})
+
 test('a preview cannot suppress the full recording or stop the lookup', () => {
     const s = fixture()
     s.resolveCache({ lyric: words.split('\n')[0] })
@@ -320,6 +432,31 @@ test('a single long line cannot block a full track when text length and span dis
         assert.equal(s.selected.complete, true)
         assert.equal(s.lines.length, 2)
     }
+})
+
+test('a confident excerpt cannot end lookup before a full match replaces tentative QQ lyrics', () => {
+    const s = fixture({ preferredSource: 'qq' })
+    const times = Array.from({ length: 18 }, (_, i) => 5 * (i + 1))
+    const fallback = times.map(at =>
+        `[0${Math.floor(at / 60)}:${String(at % 60).padStart(2, '0')}]甲乙`).join('\n')
+    const timed = at => `[${at},550](${at},250,0)甲(${at + 250},300,0)乙`
+    s.startOnline()
+    s.replyRpc('DoSearchForQQMusicLite', qqSearch({ ...qqSong, interval: 104 }))
+    s.replyRpc('GetPlayLyricInfo', null)
+    s.reply('songmid=m21', { lyric: fallback })
+    assert.equal(s.lines.length, 18)
+    assert.equal(s.selected.confident, false)
+    s.reply('qqMusicId=m21', null)
+    s.reply('qqMusicId=21', null)
+    s.reply('cloudsearch', search(ncm(10), ncm(11)))
+    s.reply('v1?id=10', { yrc: { lyric: [75000, 80000].map(timed).join('\n') } })
+    assert.equal(s.lines.length, 18)
+    assert.equal(s.selected.complete, false)
+    s.reply('ncmMusicId=10', null)
+    s.reply('v1?id=11', { yrc: { lyric: times.map(at => timed(at * 1000)).join('\n') } })
+    assert.equal(s.lines.length, 18)
+    assert.equal(s.selected.complete, true)
+    assert.equal(s.request, null)
 })
 
 test('a stronger metadata match can replace weak timing and skip weak upgrades', () => {
@@ -576,6 +713,111 @@ test('QQ drops a mid when its own detail confirms a different recording', () => 
     }
 })
 
+const sparseQQ = qqSearch({ ...qqSong, id: undefined, interval: undefined })
+const upload = { musicNames: ['Sample'], artistNames: ['Lyra'] }
+
+test('AMLL search cannot upgrade trusted lyrics using any ID of a rejected or tentative QQ upload', () => {
+    for (const interval of [130, 104]) {
+        for (const ids of [{ qqMusicIds: ['m21'] }, { qqMusicIds: [21] },
+            { ncmMusicIds: [10], qqMusicIds: [21, 'm21'] }]) {
+            const s = fixture({ preferredSource: 'qq' })
+            const rows = s.parseLrc(line)
+            s.offer({ lines: rows })
+            s.startOnline()
+            s.replyRpc('DoSearchForQQMusicLite', sparseQQ)
+            s.replyRpc('get_song_detail_yqq', rpc({ track_info: { ...qqSong, interval } }))
+            s.reply('cloudsearch', null)
+            s.reply('lyrics/search', { data: { items: [{ ...upload, ...ids }] } })
+            if (s.request?.url.includes('lyrics/get'))
+                s.reply('lyrics/get', ttml)
+            assert.equal(s.lines, rows)
+            s.reply('lyrics/search', { data: { items: [{ ...upload, ...ids }, { ...upload, qqMusicIds: ['m22'] }] } })
+            s.reply('qqMusicId=m22', ttml)
+            assert.equal(s.selected.complete, true)
+        }
+    }
+})
+
+test('QQ recordings filtered out during search still constrain AMLL uploads', () => {
+    const s = fixture({ remainingSources: ['amll'] })
+    s.offer({ lines: s.parseLrc(line) })
+    s.searchQQ()
+    s.replyRpc('DoSearchForQQMusicLite', qqSearch({ ...qqSong, interval: 104 }))
+    s.reply('smartbox', null)
+    s.reply('lyrics/search', { data: { items: [{ ...upload, qqMusicIds: ['m21'] }] } })
+    assert.match(s.request.url, /lyrics\/search/)
+    s.cancel()
+    s.clearLyrics()
+    s.searchAmll(Match.amllQueries(target))
+    s.reply('lyrics/search', { data: { items: [{ ...upload, qqMusicIds: ['m21'] }] } })
+    s.reply('qqMusicId=m21', ttml)
+    assert.equal(s.selected.complete, true)
+})
+
+test('a sparse smartbox hit cannot undo an earlier recording check through QQ or direct AMLL', () => {
+    for (const interval of [104, 130]) {
+        const s = fixture({ remainingSources: ['amll'] })
+        const rows = s.parseLrc(line)
+        s.offer({ lines: rows })
+        s.searchQQ()
+        s.replyRpc('DoSearchForQQMusicLite', qqSearch({ ...qqSong, interval }))
+        s.reply('smartbox', { data: { song: { itemlist: [{ ...qqSong, id: undefined, interval: undefined }] } } })
+        if (s.request?.body)
+            s.replyRpc('get_song_detail_yqq', null)
+        if (s.request.url.includes('songmid='))
+            s.reply('songmid=m21', null)
+        if (s.request.url.includes('lyrics/get'))
+            s.reply('qqMusicId=m21', ttml)
+        assert.equal(s.lines, rows)
+        assert.match(s.request.url, /lyrics\/search/)
+    }
+})
+
+test('a numeric QQ candidate cannot reuse an ID rejected by the preceding mid detail', () => {
+    const s = fixture({ remainingSources: ['amll'] })
+    s.searchQQ()
+    s.replyRpc('DoSearchForQQMusicLite', qqSearch({ ...qqSong, id: undefined }, { ...qqSong, mid: undefined }))
+    s.replyRpc('get_song_detail_yqq', rpc({ track_info: { ...qqSong, interval: 130 } }))
+    assert.match(s.request.url, /lyrics\/search/)
+})
+
+test('a broader AMLL search cannot drop the constraint on an alternate ID', () => {
+    const s = fixture({ remainingSources: ['amll', 'kugou'] })
+    s.offer({ lines: s.parseLrc(line) })
+    s.searchQQ()
+    s.replyRpc('DoSearchForQQMusicLite', sparseQQ)
+    s.replyRpc('get_song_detail_yqq', rpc({ track_info: { ...qqSong, interval: 130 } }))
+    s.reply('lyrics/search', { data: { items: [{ ...upload, ncmMusicIds: [10], qqMusicIds: ['m21'] }] } })
+    s.reply('lyrics/search', { data: { items: [{ ...upload, ncmMusicIds: [10] }] } })
+    assert.match(s.request.url, /krcs\.kugou/)
+})
+
+test('alternate AMLL IDs inherit the confidence of a previously probed QQ mid', () => {
+    const s = fixture({ remainingSources: ['amll', 'kugou'] })
+    s.searchQQ()
+    s.replyRpc('DoSearchForQQMusicLite', sparseQQ)
+    s.replyRpc('get_song_detail_yqq', rpc({ track_info: { ...qqSong, interval: 104 } }))
+    s.reply('songmid=m21', null)
+    s.reply('qqMusicId=m21', null)
+    s.reply('lyrics/search', { data: { items: [{ ...upload, ncmMusicIds: [10, 11], qqMusicIds: ['m21'] }] } })
+    s.reply('ncmMusicId=10', null, 404)
+    s.reply('ncmMusicId=11', ttml)
+    assert.equal(s.selected.confident, false)
+    assert.equal(s.selected.complete, false)
+    assert.match(s.request.url, /krcs\.kugou/)
+})
+
+test('a same-mid QQ detail below the ranking cutoff cannot supply legacy or AMLL lyrics', () => {
+    const s = fixture({ target: { ...target, album: 'Disc' }, remainingSources: ['amll'] })
+    s.searchQQ()
+    s.replyRpc('DoSearchForQQMusicLite', sparseQQ)
+    s.replyRpc('get_song_detail_yqq', rpc({ track_info: { ...qqSong, album: 'Anthology', interval: 104 } }))
+    s.reply('lyrics/search', { data: { items: [{ ...upload, qqMusicIds: [21] }] } })
+    s.reply('lyrics/search', null)
+    s.reply('lrclib.net', [{ trackName: 'Sample', artistName: 'Lyra', duration: 100, syncedLyrics: line }])
+    assert.equal(s.cache.get(s.trackKey).lines[0].words, '甲乙')
+})
+
 test('partial QRC checks legacy LRC then AMLL by both IDs before the next QQ song', () => {
     const s = fixture()
     s.searchQQ()
@@ -684,6 +926,22 @@ test('KuGou checks the index against the playing track as well as the catalogue'
     s.reply('hash=A1', index({ ...hit, duration: 108000 }, { ...hit, duration: 104000 }))
     assert.equal(s.request, null)
     assert.equal(s.selected.marks, 0)
+})
+
+test('the cached KuGou hash match must still agree with the lyric index', () => {
+    const s = fixture()
+    s.searchKugou()
+    s.reply('man=yes', index())
+    s.reply('songsearch.kugou.com', { status: 1, error_code: 0, data: { lists: [
+        { hash: 'A1', songname: 'Sample', singername: 'Lyra', duration: 103 }
+    ] } })
+    s.reply('hash=A1', index({ ...hit, duration: 98000 }))
+    s.reply('fmt=krc', download(krc))
+    assert.equal(s.selected.complete, true)
+    assert.ok(!JSON.stringify(s.selected).includes(hit.accesskey))
+    s.duration = 104
+    s.refresh()
+    assert.equal(s.selected, null)
 })
 
 test('KuGou failures never trigger redundant line lookups or clear existing lyrics', () => {

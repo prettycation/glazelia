@@ -112,9 +112,13 @@ function version(title) {
     return (tags || []).map(tag => key(tag.replace(/version$/, "ver"))).sort().join("|")
 }
 
+function splitTitle(title) {
+    return /^(.+?)\s*[(（]([^()（）]+)[)）]\s*$/.exec(title)
+}
+
 // Only split a translation in another script. Never discard edition labels.
 function translation(title) {
-    const match = /^(.+?)\s*[(（]([^()（）]+)[)）]$/.exec(title)
+    const match = splitTitle(title)
     if (!match || version(title) || /^(?:feat\.?|ft\.?|featuring)\s/i.test(match[2]))
         return []
     const script = text => /[\u3040-\u30ff]/.test(text) ? "kana" : /[\u3400-\u9fff]/.test(text) ? "han"
@@ -200,7 +204,20 @@ function assess(target, song) {
 
     let sameTitle = exact
     let aliasOnly = false
-    if (!exact && !edition && hasArtist && close) {
+    const left = !exact && !edition && splitTitle(target.title)
+    const right = left && splitTitle(song.title)
+    if (right && key(left[2]) !== key(right[2])) {
+        // A shared base can hide distinct recordings. Only a full catalog
+        // alias or a reversed translation pair can explain different suffixes.
+        if (!hasArtist || !close)
+            return null
+        const reversed = key(left[1]) === key(right[2]) && key(left[2]) === key(right[1])
+            && translation(target.title).length > 0 && translation(song.title).length > 0
+        if (!reversed && !list(song.titles).some(value => key(value) === key(target.title)))
+            return null
+        sameTitle = true
+        aliasOnly = true
+    } else if (!exact && !edition && hasArtist && close) {
         const targetNames = translation(target.title)
         const other = translation(song.title)
         const main = key(targetNames[0] || target.title)
@@ -230,14 +247,37 @@ function assess(target, song) {
     return { song, score, confident, exact, gap }
 }
 
-function confident(target, song) {
+function eligible(target, song) {
     const result = assess(target, song)
-    return !!result && result.score >= 75 && result.confident
+    return result && result.score >= 75 ? result : null
+}
+
+function confident(target, song) {
+    return eligible(target, song)?.confident === true
+}
+
+// Cache just the evidence used by assess(), never access keys or lyric payloads.
+function recording(song) {
+    const { title, titles, artists, album, albums, duration } = song
+    return { title, titles, artists, album, albums, duration }
+}
+
+// Linked records constrain the same lyric. A rejected record rules it out,
+// and a tentative one limits every download of that upload to fallback use.
+function confidence(target, recordings) {
+    let trusted = true
+    for (const song of recordings) {
+        const match = eligible(target, song)
+        if (!match)
+            return null
+        trusted = trusted && match.confident
+    }
+    return trusted
 }
 
 function rank(target, songs) {
-    const ranked = list(songs).map(song => assess(target, song))
-        .filter(item => item && item.score >= 75)
+    const ranked = list(songs).map(song => eligible(target, song))
+        .filter(Boolean)
         .sort((a, b) => Number(b.confident) - Number(a.confident)
             || b.score - a.score || Number(b.exact) - Number(a.exact) || a.gap - b.gap)
     // A short title and a rounded length can still identify several recordings.

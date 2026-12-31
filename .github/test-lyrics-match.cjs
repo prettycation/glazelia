@@ -82,6 +82,29 @@ test('Mandarin and Cantonese editions are distinct from translated titles', () =
     assert.equal(match.confident(song('主题曲 (Main Theme)'), song('Main Theme')), true)
 })
 
+test('different title suffixes need evidence beyond a shared base title', () => {
+    const song = title => ({ title, artists: ['Lyra'], duration: 100 })
+    for (const [base, left, right] of [
+        ['Sample', '国语', '粤语'],
+        ['主题曲', 'English', 'Japanese'],
+        ['The Long Journey Back Through the Mountains', 'One', 'Two']
+    ]) {
+        const target = song(base + ' (' + left + ')')
+        const other = song(base + '（' + right + '）')
+        assert.equal(match.assess(target, other), null, target.title)
+        assert.equal(match.assess(target, { ...other, titles: [base] }), null, target.title)
+        assert.equal(match.assess(target, { ...other, duration: 104 }), null, target.title)
+    }
+    const target = song('主题曲 (Main Theme)')
+    const alias = { ...song('主题曲 (Title Theme)'), titles: [target.title] }
+    assert.equal(match.confident(target, alias), true)
+    assert.equal(match.assess(target, { ...alias, duration: 104 }), null)
+    assert.equal(match.assess(target, { ...alias, artists: [{ name: '琴', alias: ['Lyra'] }], duration: 102 }), null)
+    assert.equal(match.confident(target, song('Main Theme (主题曲)')), true)
+    assert.equal(match.confident(target, song('主题曲（main-theme）')), true)
+    assert.equal(match.confident(song('Main Theme'), target), true)
+})
+
 test('artist aliases must belong to a single credited singer', () => {
     const group = { ...track, artists: [{ name: 'Group', aliases: ['Lyra', 'Nova'] }] }
     assert.equal(pick(group, { ...track, artists: ['Lyra', 'Nova'] }), undefined)

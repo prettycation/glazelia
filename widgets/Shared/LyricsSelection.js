@@ -47,10 +47,14 @@ function quality(lines, duration = 0, confident = true) {
         end = Math.max(end, line.end || line.at, line.at + (last?.end || 0))
     }
     const coverage = eligible ? timed / eligible : 0
-    // Allow a few untimed credits and interjections in an otherwise native track.
-    const short = rows < 2 || (duration > 0 && end < duration * .6)
-    return { chars, end, span: end - start, marks, coverage, confident, short,
-        complete: confident && !short && coverage >= .8 }
+    return withDuration({ rows, chars, end, span: end - start, marks, coverage }, duration, confident)
+}
+
+// Reuse cue counts when the player refines its duration during playback.
+function withDuration(sample, duration, confident) {
+    const short = sample.rows < 2 || (duration > 0 && sample.end < duration * .6)
+    return Object.assign({}, sample, { confident, short,
+        complete: confident && !short && sample.coverage >= .8 })
 }
 
 function inRange(sample, duration) {
@@ -66,17 +70,21 @@ function truncated(sample, reference) {
 function prefer(candidate, current) {
     if (!current?.chars)
         return true
-    // A late excerpt can reach the end of the recording with very little text.
+    // A strong catalog match can still contain only a late excerpt.
     // Use the duration threshold to break ties when span and text disagree.
     const candidateCut = truncated(candidate, current)
     const currentCut = truncated(current, candidate)
+    if (candidateCut !== currentCut)
+        return currentCut
     if (candidate.short !== current.short)
-        return candidateCut !== currentCut ? currentCut : !candidate.short
+        return !candidate.short
+    if (candidateCut)
+        return false
     if (candidate.confident !== current.confident)
         return candidate.confident
-    if (candidateCut || candidate.end < current.end * .6)
+    if (candidate.end < current.end * .6)
         return false
-    if (currentCut || current.end < candidate.end * .6)
+    if (current.end < candidate.end * .6)
         return true
     if (candidate.complete !== current.complete)
         return candidate.complete
