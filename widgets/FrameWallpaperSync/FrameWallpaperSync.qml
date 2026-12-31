@@ -18,58 +18,12 @@ Item {
 
     property string script: decodeURIComponent(Qt.resolvedUrl("../../matugen/apply.ps1").toString().replace("file:///", ""))
 
-    property string wallpaper: ""
-
-    // What Wallpaper Engine shows on each screen, from its config.json; FrameWallpapers' `engine` is the same folder
-    readonly property string engineConfig: ThemeSettings.engine + "/config.json"
-    readonly property string engineFile: ThemeSettings.dataFolder.file("engine-state.txt")
-    property string engineStamp: ""
-    property string engineWallpapers: ""
-
-    function engineShown(): string {
-        const stamp = ThemeSettings.engine ? FileStore.read(engineFile).trim() : ""
-        if (stamp === engineStamp)
-            return engineWallpapers
-        if (!stamp) {
-            engineStamp = ""
-            return ""
-        }
-        try {
-            const config = JSON.parse(FileStore.read(engineConfig))
-            engineStamp = stamp
-            for (const key in config) {
-                const chosen = config[key]?.general?.wallpaperconfig?.selectedwallpapers
-                if (chosen)
-                    return JSON.stringify(chosen)
-            }
-        } catch (error) { return engineWallpapers }
-        return ""
-    }
-
-    // The preview picture of the Wallpaper Engine project on the main screen (Monitor0, as FrameWallpapers numbers
-    // them), or "" when Engine shows nothing there
-    function enginePreview(shown: string): string {
-        try {
-            const file = JSON.parse(shown || "{}").Monitor0?.file?.replace(/\\/g, "/")
-            if (!file)
-                return ""
-            const folder = file.substring(0, file.lastIndexOf("/"))
-            const project = JSON.parse(FileStore.read(folder + "/project.json") || "{}")
-            const preview = folder + "/" + (project.preview || "preview.jpg")
-            return FileStore.exists(preview) ? preview : ""
-        } catch (error) {}
-        return ""
-    }
-
-    // The picture matugen runs on; "" for Windows' wallpaper
-    property string image: ""
-
     implicitWidth: 0
     implicitHeight: 0
 
     // wallpaper-watch.ps1 writes the wallpaper here as soon as it changes, from a process of its own that outlives YASB
     // to give the taskbar back (FrameWelcome's taskbar.ps1); it also keeps the taskbar hidden while that's picked
-    readonly property string wallpaperFile: ThemeSettings.dataFolder.file("wallpaper.txt")
+    readonly property string wallpaperFile: WallpaperColours.wallpaperFile
 
     Process {
         id: watch
@@ -86,31 +40,7 @@ Item {
         repeat: true
         running: sync.primary
         triggeredOnStart: true
-        onTriggered: {
-            const path = FileStore.read(sync.wallpaperFile).trim()
-            const shown = sync.engineShown()
-            const engineChanged = shown !== sync.engineWallpapers
-            if (!engineChanged && (path === "" || path === sync.wallpaper))
-                return
-            sync.engineWallpapers = shown
-            if (path !== "")
-                sync.wallpaper = path
-            // A Wallpaper Engine wallpaper on the main screen colours from its project's preview, so Engine's "Override
-            // wallpaper" can stay off: on, it rewrites Windows' wallpaper every few seconds on some setups, and the
-            // desktop flickers. Its picture (when on) comes under a new name each time, even for the same wallpapers,
-            // and again after the theme reloads: only a change in what Engine shows recolours, or the two set each
-            // other off forever
-            const preview = sync.enginePreview(shown)
-            if (preview !== "" || (/WallpaperEngine/i.test(path) && !engineChanged)) {
-                if (preview !== "" && engineChanged) {
-                    sync.image = preview
-                    generate.run()
-                }
-                return
-            }
-            sync.image = ""
-            generate.run()
-        }
+        onTriggered: WallpaperColours.sync(sync.script)
     }
 
     Component.onCompleted: {
@@ -130,15 +60,7 @@ Item {
 
     Timer {
         interval: 250
-        running: sync.primary && !!WindowManagerStore.leopardCli && !generate.running
+        running: sync.primary && !!WindowManagerStore.leopardCli && !WallpaperColours.running
         onTriggered: borderSync.run()
-    }
-
-    Process {
-        id: generate
-
-        command: ["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", sync.script,
-            "-Scheme", ThemeSettings.scheme, "-Mode", ThemeSettings.schemeMode, ...WindowManagerStore.colourArgs].concat(sync.image ? ["-Image", sync.image] : [])
-        onFailed: console.warn("matugen failed:", error)
     }
 }

@@ -1,10 +1,11 @@
 # Colours YASB (and tacky-borders) from the current Windows wallpaper with matugen.
 # FrameWallpaperSync runs it when the wallpaper changes, and the guide's settings when a new Material You
 # scheme or mode is picked; each passes -Scheme and -Mode, which the theme's settings keep.
-# FrameWallpapers passes -Image, the picked wallpaper's preview, to recolour at once instead of waiting the ~6 s
-# Wallpaper Engine takes to update Windows' wallpaper (which then recolours again from the real picture).
+# -Image is an explicit preview from the picker or Wallpaper Engine. -PrimaryWallpaper is the watcher's
+# per-monitor Windows path, which can differ from the combined wallpaper in the registry.
 param([string]$Scheme = 'scheme-smart', [string]$Mode = 'dark', [string]$Image,
-    [ValidateSet("on","off")][string]$WiriMode = "off", [string]$WiriConfig, [string]$LeopardCli)
+    [ValidateSet("on","off")][string]$WiriMode = "off", [string]$WiriConfig, [string]$LeopardCli,
+    [string]$PrimaryWallpaper)
 
 $wiriScript = Join-Path $PSScriptRoot "wiri-colours.ps1"
 if ($WiriConfig -and $WiriMode -eq "off") { & $wiriScript -ConfigPath $WiriConfig }
@@ -12,12 +13,15 @@ if ($WiriConfig -and $WiriMode -eq "off") { & $wiriScript -ConfigPath $WiriConfi
 $s = $Scheme
 $m = $Mode
 
-$wallpaper = if ($Image) { $Image } else { (Get-ItemProperty 'HKCU:\Control Panel\Desktop').WallPaper }
+$wallpaper = if ($Image) { $Image }
+    elseif ($PrimaryWallpaper -and [IO.File]::Exists($PrimaryWallpaper)) { $PrimaryWallpaper }
+    else { (Get-ItemProperty 'HKCU:\Control Panel\Desktop').WallPaper }
 if (-not $wallpaper) { Write-Error 'No wallpaper set'; exit 1 }
 
 # matugen from the PATH, or where `cargo install matugen` puts it
 $matugen = (Get-Command matugen -ErrorAction SilentlyContinue).Source
 if (-not $matugen) { $matugen = Join-Path $env:USERPROFILE '.cargo\bin\matugen.exe' }
+if (-not [IO.File]::Exists($matugen)) { Write-Error 'matugen executable not found'; exit 1 }
 # config.toml names YASB's config folder {yasb}; matugen gets a copy with the real folder
 $yasb = if ($env:YASB_CONFIG_HOME) { $env:YASB_CONFIG_HOME } else { Join-Path $env:USERPROFILE '.config\yasb' }
 $config = Join-Path $env:TEMP 'yasbelestia-matugen.toml'
