@@ -125,20 +125,22 @@ It checks the title, artist credits, edition, album and duration against the Win
 A single timestamp for an entire line or a short excerpt won't end the search. When better timing
 arrives mid-line, the current highlight stays in place until the next cue or a seek.
 
-Online lookup starts with NetEase Cloud Music, including YRC, and continues to QQ Music when needed.
-Glazelia checks [AMLL](https://amll.dev) by NetEase ID, QQ mid and numeric ID before searching
-by title and artist. [LRCLIB](https://lrclib.net) and Kuwo provide fallbacks when no timed lines were found.
-Online searches can send track metadata to these services even when LX already has line timing.
+Online lookup starts with QQ Music (QRC), then tries NetEase Cloud Music (YRC),
+[AMLL](https://amll.dev) (TTML) and KuGou (KRC). Glazelia checks AMLL for known QQ and
+NetEase IDs as soon as a platform returns incomplete timing. The separate AMLL search
+uses the title and artist. [LRCLIB](https://lrclib.net) and Kuwo provide fallbacks when no
+timed lines were found. The [format readers](widgets/Shared/vendor/NOTICE.md) ship with
+the theme. Online lyrics work without Folia, a background service or an extra runtime.
+
+Set `preferredSource` in [LyricsStore.qml](widgets/Shared/LyricsStore.qml) to `"qq"`,
+`"netease"`, `"amll"` or `"kugou"` to move that source to the front. Online searches can
+send track metadata to these services even when LX already has line timing. Glazelia
+pauses requests to a provider for five minutes after a refusal, rate limit or three
+consecutive transport failures. Availability and timing quality vary by recording and service.
 
 To try your own NetEase-compatible API first, set `GLAZELIA_NETEASE_API` to its base URL and restart YASB.
-The service needs to support `/cloudsearch` and `/lyric/new`. Public services remain available as fallbacks.
-
-If you play music in Folia Desktop, you can also use its [local Lyrics API](https://github.com/chthollyphile/folia-major/blob/345a61e5d58bcd9494c9e4443647742aecf493b2/docs/lyric-api.md).
-Turn on **Settings → Connections & integrations → Lyrics API → Enable** in Folia, set
-`GLAZELIA_FOLIA=1` and restart YASB. Before public searches, Glazelia checks
-`http://127.0.0.1:32109/v1/lyric` for the same playing song. It respects the clip start and
-lyric offset and ignores synthetic word arrays when `wordByWord` is false. This optional integration
-can use word timing from Folia's other providers. Glazelia does not decode QQ QRC or Kugou KRC directly.
+This defaults `preferredSource` to `"netease"`. The service needs to support `/cloudsearch` and
+`/lyric/new`. Public services remain available as fallbacks.
 
 The lyrics appear as staggered phrases with short guide marks and a timed highlight.
 The desktop and dashboard share the same timing. When a line has no word timestamps,
@@ -148,7 +150,7 @@ Provider word boundaries take priority. A single block covering the whole line f
 start still uses the estimate for multiple words, capped at the supplied end time.
 Estimates stay out of the lyrics cache.
 
-To disable all HTTP lookups for both views, including Folia's local API, set `fetchOnline` to `false` in
+To disable all HTTP lookups for both views, set `fetchOnline` to `false` in
 [`LyricsStore.qml`](widgets/Shared/LyricsStore.qml).
 
 Independently enable or disable the clock, meters, fifths and lyrics in

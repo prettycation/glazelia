@@ -1,40 +1,60 @@
 .pragma library
 
-// Search contract from Folia's packages/lyric-fallback/src/qq. Only the
-// public catalogue is queried. Each search asks for the first page.
-function searchBody(term) {
-    const query = term.trim().slice(0, 60).replace(/[\uD800-\uDBFF]$/, "")
+// Anonymous musicu requests, following Folia's packages/lyric-fallback/src/qq.
+function rpc(module, method, param) {
     return {
-        comm: { ct: 11, cv: "1003006", format: "json" },
-        request: {
-            module: "music.search.SearchCgiService",
-            method: "DoSearchForQQMusicLite",
-            param: {
-                query, search_id: String(Date.now()), search_type: 7,
-                num_per_page: 20, page_num: 1, page_id: 1,
-                highlight: 0, nqc_flag: 0, grp: 1
-            }
-        }
+        comm: { ct: 11, cv: "1003006", v: "1003006", tmeAppID: "qqmusiclight", uid: "0", udid: "0", format: "json" },
+        request: { module, method, param }
     }
 }
 
+function searchBody(term) {
+    const query = term.trim().slice(0, 60).replace(/[\uD800-\uDBFF]$/, "")
+    return rpc("music.search.SearchCgiService", "DoSearchForQQMusicLite", {
+        query, search_id: String(Date.now()), search_type: 7,
+        num_per_page: 20, page_num: 1, page_id: 1,
+        highlight: 0, nqc_flag: 0, grp: 1
+    })
+}
+
+function detailBody(mid) {
+    return rpc("music.pf_song_detail_svr", "get_song_detail_yqq", { song_mid: mid, song_type: 0 })
+}
+
+function lyricBody(song) {
+    return rpc("music.musichallSong.PlayLyricInfo", "GetPlayLyricInfo", {
+        songID: Number(song.id), interval: Math.floor(song.duration),
+        songName: Qt.btoa(song.title), singerName: Qt.btoa(song.artists.join(", ")), albumName: Qt.btoa(song.album),
+        ct: 19, cv: 2111, type: 0, crypt: 1, qrc: 1, trans: 1, roma: 1,
+        lrc_t: 0, qrc_t: 0, trans_t: 0, roma_t: 0
+    })
+}
+
+function success(code) {
+    return code === 0 || code === "0"
+}
+
+function result(data) {
+    return success(data?.code) && success(data.request?.code) ? data.request.data : null
+}
+
 function limited(data) {
-    return [data?.code, data?.request?.code, data?.subcode].some(code => code === 2001 || code === "2001")
+    return [data?.code, data?.request?.code, data?.subcode].some(code => [429, "429", 2001, "2001"].includes(code))
 }
 
 function text(value) {
     return typeof value === "string" ? value.trim() : ""
 }
 
-function normalize(item) {
-    const title = text(item?.title) || text(item?.name) || text(item?.songname)
-    if (!title)
+function normalize(item, fallback = null) {
+    const title = text(item?.title) || text(item?.name) || text(item?.songname) || fallback?.title
+    if (!item || !title)
         return null
     // AMLL accepts either identifier. Keep the decimal ID separate from the
     // alphanumeric mid used by QQ's web player, including numeric-looking mids.
     const number = item.songid || item.songId || item.id
     const numeric = Number.isSafeInteger(number) ? String(number) : text(number)
-    const id = /^[1-9]\d*$/.test(numeric) ? numeric : ""
+    const id = /^[1-9]\d*$/.test(numeric) && Number.isSafeInteger(Number(numeric)) ? numeric : ""
     const key = text(item.mid) || text(item.songmid) || text(item.qqMid)
     const mid = /^[A-Za-z0-9]+$/.test(key) && !/^0+$/.test(key) ? key : ""
     if (!id && !mid)
@@ -49,24 +69,22 @@ function normalize(item) {
     const duration = typeof seconds === "number" ? seconds : Number(text(seconds))
     // The full title carries the edition. QQ may also supply a plain name.
     const name = text(item.name)
-    return { title, titles: name && name !== title ? [name] : [], artists, album,
-        duration: Number.isFinite(duration) && duration > 0 ? duration : 0, id, mid }
+    return { title, titles: name && name !== title ? [name] : [],
+        artists: artists.length ? artists : fallback?.artists || [], album: album || fallback?.album || "",
+        duration: Number.isFinite(duration) && duration > 0 ? duration : fallback?.duration || 0, id, mid }
 }
 
 function songs(data) {
-    const success = code => code === 0 || code === "0"
     if (!data || (data.subcode !== undefined && !success(data.subcode)))
         return []
     let items
     if (data.request !== undefined) {
-        if (!success(data.code) || !success(data.request?.code))
-            return []
-        items = data.request.data?.body?.item_song
+        items = result(data)?.body?.item_song
     } else {
         // Older smartbox replies may omit the envelope status.
         if (data.code !== undefined && !success(data.code))
             return []
         items = data.data?.song?.itemlist
     }
-    return Array.isArray(items) ? items.map(normalize).filter(Boolean) : []
+    return Array.isArray(items) ? items.map(item => normalize(item)).filter(Boolean) : []
 }

@@ -4,12 +4,29 @@ const fs = require('node:fs')
 const path = require('node:path')
 const vm = require('node:vm')
 
-const file = path.join(__dirname, '../widgets/Shared/LyricsMatch.js')
-const match = vm.createContext({})
-vm.runInContext(fs.readFileSync(file, 'utf8').replace(/^\.pragma library\r?\n/, ''), match, { filename: file })
+function library(name, imports = {}) {
+    const file = path.join(__dirname, '../widgets/Shared', name)
+    const context = vm.createContext(imports)
+    vm.runInContext(fs.readFileSync(file, 'utf8').replace(/^\.(pragma|import) .+$/gm, ''), context, { filename: file })
+    return context
+}
+
+const match = library('LyricsMatch.js')
+const selection = library('LyricsSelection.js', { Timing: library('LyricsTiming.js') })
 
 const track = { title: 'Main Theme', artists: ['Lyra'], album: 'Soundtrack', duration: 88 }
 const pick = (song, target = track) => match.rank(target, [song])[0]
+
+test('late word timing cannot displace a whole track but can follow a long intro', () => {
+    const full = selection.quality([1, 21, 41, 70, 80].map(at => ({ at, words: '甲乙' })), 100)
+    const timedUnits = [{ text: '甲', start: 0, end: .3 }, { text: '乙', start: .3, end: .6 }]
+    const late = selection.quality([{ at: 0, words: '' },
+        ...[70, 75, 80].map(at => ({ at, words: '甲乙', timedUnits }))], 100)
+    assert.equal(late.complete, true)
+    assert.equal(selection.prefer(late, null), true)
+    assert.equal(selection.prefer(late, full), false)
+    assert.equal(selection.prefer(full, late), true)
+})
 
 test('queries remove only credited artist labels and try translated titles without losing the edition', () => {
     const song = { ...track, title: 'Lyra — メインテーマ (Main Theme)', album: '未知专辑' }

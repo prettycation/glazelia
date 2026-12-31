@@ -95,6 +95,9 @@ try {
     & $wmcli --version
     # Copy the real theme, not a minimal stand-in.
     Copy-Item config.yaml, manifest.json, changelog.json, layouts, matugen, themes, widgets -Destination $env:YASB_CONFIG_HOME -Recurse -Force
+    if (!(Test-Path -LiteralPath "$env:YASB_CONFIG_HOME\widgets\Shared\vendor\NOTICE.md" -PathType Leaf)) {
+        throw 'Missing third-party notices for the bundled lyrics modules'
+    }
     for ($attempt = 1; $attempt -le 3; $attempt++) {
         & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$env:YASB_CONFIG_HOME\widgets\FrameWelcome\install-fonts.ps1"
         if ($LASTEXITCODE -eq 0) { break }
@@ -647,7 +650,7 @@ window_rules:
     if ($log -match 'Some widgets have errors|could not load.*using the built-in bar|uses the default theme, its theme could not load|Error loading config|Traceback \(most recent call last\)') {
         throw 'YASB logged a theme/widget load failure'
     }
-    $workspaceErrors = Select-String -Path "$env:YASB_CONFIG_HOME\yasb.log" -Pattern '(?:FrameGlazeWM(?:Control)?|FrameUtilities|FrameStatus|FramePowerMenu|Popout|WifiStore|WifiDemand|FrameDashboard|OverviewPage|PerformancePage|MediaPage|FrameDesktop|DesktopOverlay|MediaStore|MonitorStore|Lyrics(?:Store|Match|Ttml|Timing|Selection|Folia|QQ)|CloudLyrics|CloudLyricsLayout|RuntimeStore|WindowManagerStore|WiriStore|WiriWorkspaceList|FrameMedia|FrameClock|FrameDrawer|FrameWallpaperSync|FrameWallpapers|FrameWelcome|ThemeSettings|DiskMetrics)\.(?:qml|js).*(Error:|is not a type|Cannot assign|is not defined|Type .* unavailable)'
+    $workspaceErrors = Select-String -Path "$env:YASB_CONFIG_HOME\yasb.log" -Pattern '(?:FrameGlazeWM(?:Control)?|FrameUtilities|FrameStatus|FramePowerMenu|Popout|WifiStore|WifiDemand|FrameDashboard|OverviewPage|PerformancePage|MediaPage|FrameDesktop|DesktopOverlay|MediaStore|MonitorStore|Lyrics\w+|Shared[\\/]vendor[\\/][\w.-]+|CloudLyrics|CloudLyricsLayout|RuntimeStore|WindowManagerStore|WiriStore|WiriWorkspaceList|FrameMedia|FrameClock|FrameDrawer|FrameWallpaperSync|FrameWallpapers|FrameWelcome|ThemeSettings|DiskMetrics)\.(?:qml|m?js)\b.*(Error:|is not a type|Cannot assign|is not defined|\bunavailable\b|No such file|File not found)'
     if ($workspaceErrors) { $workspaceErrors | Out-Host; throw 'Theme widget emitted QML errors' }
     Write-Host 'PASS: real YASB 3.0 and GlazeWM integration'
 } finally {

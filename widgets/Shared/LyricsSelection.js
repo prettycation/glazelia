@@ -27,10 +27,13 @@ function quality(lines, duration = 0, confident = true) {
     let timed = 0
     let marks = 0
     let chars = 0
+    let start = 0
     let end = 0
     for (const line of lines) {
         if (!line.words)
             continue
+        if (!rows)
+            start = line.at
         rows++
         chars += line.words.replace(/\s/g, "").length
         const count = boundaries(line)
@@ -46,7 +49,8 @@ function quality(lines, duration = 0, confident = true) {
     const coverage = eligible ? timed / eligible : 0
     // Allow a few untimed credits and interjections in an otherwise native track.
     const short = rows < 2 || (duration > 0 && end < duration * .6)
-    return { chars, end, marks, coverage, confident, short, complete: confident && !short && coverage >= .8 }
+    return { chars, end, span: end - start, marks, coverage, confident, short,
+        complete: confident && !short && coverage >= .8 }
 }
 
 function inRange(sample, duration) {
@@ -54,7 +58,8 @@ function inRange(sample, duration) {
 }
 
 function truncated(sample, reference) {
-    return sample.end < reference.end * .6 || sample.chars < reference.chars * .5
+    // Compare the first-to-last vocal span only against another lyric, allowing long intros.
+    return sample.end < reference.end * .6 || sample.span < reference.span * .6 || sample.chars < reference.chars * .5
 }
 
 // Keep the first usable fallback on ties. Compare the full recording before
