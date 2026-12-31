@@ -1,12 +1,13 @@
 pragma Singleton
 
-// From the amnweb.notes addon (MIT, github.com/amnweb/yasb-addons), unchanged
+// Adapted from the amnweb.notes addon (MIT, github.com/amnweb/yasb-addons)
 
 // Notes shared by every Notes widget on every bar, saved as JSON with FileStore.
 import "../../layouts"
 import QtQuick
 import Yasb
 import Yasb.Common
+import "NoteFiles.js" as NoteFiles
 
 QtObject {
     id: store
@@ -22,6 +23,7 @@ QtObject {
     readonly property string filePath: _filePath
     readonly property bool loaded: _filePath !== ""
     readonly property string error: _error
+    readonly property bool readFailed: _readFailed
 
     property int _pinnedCount: 0
     property string _error: ""
@@ -54,11 +56,7 @@ QtObject {
         _filePath = full
         _error = ""
         _readFailed = false
-        const raw = FileStore.read(target)
-        if (raw.trim() !== "")
-            _load(raw)
-        else if (notes.count > 0)
-            save()
+        _load()
     }
 
     function indexOf(uid: string): int {
@@ -145,16 +143,20 @@ QtObject {
     }
 
     // A file that can't be read is never written over
-    function _load(raw: string) {
+    function _load() {
+        const legacy = _path === defaultPath ? "%LOCALAPPDATA%/YASB/amnweb.notes.json" : ""
         let list
         try {
-            list = JSON.parse(raw).notes
-            if (!Array.isArray(list))
-                throw new Error(qsTr("it holds no list of notes"))
+            list = NoteFiles.readList(FileStore, _path, legacy, "notes")
         } catch (e) {
-            _error = qsTr("%1 could not be read: %2").arg(_filePath).arg(e.message)
             _readFailed = true
+            _error = e.message
             console.warn("Notes:", _error)
+            return
+        }
+        if (list === null) {
+            if (notes.count > 0)
+                save()
             return
         }
         notes.clear()

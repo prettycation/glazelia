@@ -1,12 +1,13 @@
 pragma Singleton
 
-// From the amnweb.todo addon (MIT, github.com/amnweb/yasb-addons), unchanged
+// Adapted from the amnweb.todo addon (MIT, github.com/amnweb/yasb-addons)
 
 // Tasks shared by every Todo widget on every bar, saved as JSON with FileStore.
 import "../../layouts"
 import QtQuick
 import Yasb
 import Yasb.Common
+import "NoteFiles.js" as NoteFiles
 
 QtObject {
     id: store
@@ -33,6 +34,7 @@ QtObject {
     readonly property string yesterday: _dayAfter(_today, -1)
     readonly property string filePath: _filePath
     readonly property string error: _error
+    readonly property bool readFailed: _readFailed
     // Set by the widget: a toast once a day for tasks due today or tomorrow
     property bool reminders: true
 
@@ -91,11 +93,7 @@ QtObject {
         _filePath = full
         _error = ""
         _readFailed = false
-        const raw = FileStore.read(target)
-        if (raw.trim() !== "")
-            _load(raw)
-        else if (count > 0)
-            save()
+        _load()
         _tick()
     }
 
@@ -233,16 +231,20 @@ QtObject {
     }
 
     // A file that can't be read is never written over
-    function _load(raw: string) {
+    function _load() {
+        const legacy = _path === defaultPath ? "%LOCALAPPDATA%/YASB/amnweb.todo.json" : ""
         let list
         try {
-            list = JSON.parse(raw).tasks
-            if (!Array.isArray(list))
-                throw new Error(qsTr("it holds no list of tasks"))
+            list = NoteFiles.readList(FileStore, _path, legacy, "tasks")
         } catch (e) {
-            _error = qsTr("%1 could not be read: %2").arg(_filePath).arg(e.message)
             _readFailed = true
+            _error = e.message
             console.warn("Todo:", _error)
+            return
+        }
+        if (list === null) {
+            if (count > 0)
+                save()
             return
         }
         openTasks.clear()

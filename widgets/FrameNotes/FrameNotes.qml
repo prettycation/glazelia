@@ -55,26 +55,7 @@ Item {
     implicitWidth: hoverLength
     implicitHeight: bar.height
 
-    // Earlier versions kept the notes and tasks in the amnweb.notes and amnweb.todo files straight in %LOCALAPPDATA%\YASB;
-    // they move to the theme's data folder once
-    readonly property var oldFiles: [["%LOCALAPPDATA%/YASB/amnweb.notes.json", NotesStore.defaultPath],
-        ["%LOCALAPPDATA%/YASB/amnweb.todo.json", TodoStore.defaultPath]]
-
-    Process {
-        id: removeOld
-    }
-
     Component.onCompleted: {
-        const moved = []
-        for (const [old, now] of oldFiles) {
-            if (now !== "" && FileStore.exists(old) && !FileStore.exists(now) && FileStore.write(now, FileStore.read(old)))
-                moved.push(FileStore.resolve(old))
-        }
-        if (moved.length > 0) {
-            removeOld.command = ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", "Remove-Item -LiteralPath "
-                + moved.map(path => `'${path.replace(/'/g, "''")}'`).join(", ") + " -ErrorAction SilentlyContinue; exit 0"]
-            removeOld.run()
-        }
         NotesStore.use("")
         TodoStore.use("")
     }
@@ -274,9 +255,20 @@ Item {
                     }
                 }
 
+                Text {
+                    Layout.fillWidth: true
+                    visible: text !== ""
+                    text: notes.tab === 0 ? NotesStore.error : TodoStore.error
+                    textFormat: Text.PlainText
+                    wrapMode: Text.Wrap
+                    color: notes.highColor
+                    font: notes.smallFont
+                }
+
                 Field {
                     Layout.fillWidth: true
                     visible: notes.pickingUid === ""
+                    enabled: !(notes.tab === 0 ? NotesStore.readFailed : TodoStore.readFailed)
                     placeholderText: notes.tab === 0 ? qsTr("New note…") : qsTr("New task…")
                     onAccepted: {
                         if (text.trim() === "")
