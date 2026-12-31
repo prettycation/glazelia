@@ -766,7 +766,7 @@ Item {
             place(path)
         }
         if (coversMain)
-            recolour(path)
+            WallpaperColours.request(themeScript, ["-Image", path])
     }
 
     // Every screen, or only the picked one; both with the transition, unless Windows' fit is Span or Tile
@@ -775,13 +775,6 @@ Item {
             library.setWallpaper(path)
         else
             library.setWallpaperOn(path, targetIndex)
-    }
-
-    // matugen/apply.ps1 from a picture
-    function recolour(image: string) {
-        recolourer.command = ["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", themeScript,
-            "-Scheme", ThemeSettings.scheme, "-Mode", ThemeSettings.schemeMode, ...WindowManagerStore.colourArgs, "-Image", image]
-        recolourer.run()
     }
 
     // Favourites when there are any, every wallpaper otherwise, never the one shown
@@ -966,12 +959,6 @@ Item {
             Qt.callLater(() => picker.wantSharp("", Qt.size(0, 0), false))
         }
         onFailed: Qt.callLater(() => picker.wantSharp("", Qt.size(0, 0), false))
-    }
-
-    Process {
-        id: recolourer
-
-        onFailed: console.warn("Recolouring failed:", error)
     }
 
     // What shows when nothing does

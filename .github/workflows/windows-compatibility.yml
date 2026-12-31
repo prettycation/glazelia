@@ -54,11 +54,11 @@ jobs:
       - name: Check fullscreen transitions and frame configuration
         shell: powershell
         run: .\tests\frame-sides.test.ps1
-      - name: Check border colours, workspaces and wallpaper shortcuts
+      - name: Check border colours and widget behaviour
         shell: pwsh
         run: |
           .\tests\leopard-colours.test.ps1
-          node --test tests/leopard-workspaces.test.cjs tests/wallpaper-hotkeys.test.cjs
+          node --test (Get-ChildItem tests -Filter '*.test.cjs' -File).FullName
       - name: Install and test real GlazeWM and YASB 3.0
         shell: pwsh
         env:

@@ -5,3 +5,4 @@ singleton RuntimeStore 1.0 RuntimeStore.qml
 singleton WifiStore 1.0 WifiStore.qml
 WifiDemand 1.0 WifiDemand.qml
 singleton WindowManagerStore 1.0 WindowManagerStore.qml
+singleton WallpaperColours 1.0 WallpaperColours.qml
