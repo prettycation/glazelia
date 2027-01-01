@@ -949,8 +949,10 @@ QtObject {
         const recordings = linkRecordings(qqKeys(song))
         let confident = Match.confidence(target, recordings)
         const next = () => store.tryQQ(songs, done)
-        const verifyCredits = !confident && lines.length > 0 && !!song.id
-        if (confident === null || (verifyCredits && !canVerifyQQCredits(song, recordings))) {
+        // Missing singers can push a sparse hit below the cutoff when SMTC
+        // supplies an album. Check whether detail alone could repair the group.
+        const verifyCredits = !confident && !!song.id && canVerifyQQCredits(song, recordings)
+        if (!verifyCredits && (confident === null || (!confident && song.id && lines.length))) {
             next()
             return
         }
@@ -991,11 +993,20 @@ QtObject {
         readJson("qq", endpoint, (data, blocked) => {
             if (limited(blocked))
                 return
-            const detail = QQ.normalize(QQ.result(data)?.track_info, {
+            const info = QQ.result(data)?.track_info
+            const detail = QQ.normalize(info, {
                 title: song.title, album: song.album, duration: song.duration
             })
             if (verifyCredits && (detail?.mid !== song.mid || detail.id !== song.id || !detail.artists.length)) {
-                next()
+                // Check even an ID-less reply for conflicting metadata. Use
+                // search defaults only to assess the original tentative lyric.
+                const partial = QQ.normalize(detail ? info : Object.assign({}, info, { mid: song.mid }), song)
+                if (confident === false && !store.lines.length
+                    && (!partial.mid || partial.mid === song.mid) && (!partial.id || partial.id === song.id)
+                    && Match.confident(store.target, partial))
+                    nativeLyrics()
+                else
+                    next()
                 return
             }
             if (detail?.mid === song.mid) {

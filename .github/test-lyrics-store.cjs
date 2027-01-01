@@ -1340,19 +1340,25 @@ test('verified QQ details can complete a duet even when the search omitted a sin
     }
 })
 
-function interruptedDuet() {
-    const s = fixture({ target: { ...target, artists: ['Lyra', 'Vega'] }, preferredSource: 'qq' })
-    s.resolveCache({ lyric: line })
+function interruptedDuet({ album = '', lx = true } = {}) {
+    const s = fixture({ target: { ...target, album, artists: ['Lyra', 'Vega'] }, preferredSource: 'qq' })
+    const local = lx ? { lyric: line } : null
+    s.resolveCache(local)
     s.replyRpc('DoSearchForQQMusicLite', null)
     s.reply('smartbox', { data: { song: { itemlist: [{ mid: 'm21', name: 'Sample', singer: 'Lyra' }] } } })
     const pending = s.request
-    assert.equal(JSON.parse(pending.body).request.method, 'get_song_detail_yqq')
+    if (album)
+        assert.match(pending.url, /cloudsearch/)
+    else
+        assert.equal(JSON.parse(pending.body).request.method, 'get_song_detail_yqq')
     s.trackKey = 'other'
     s.refresh()
     assert.equal(pending.aborted, true)
     s.trackKey = 'key'
     s.refresh()
-    s.resolveCache({ lyric: line })
+    s.resolveCache(local)
+    if (!lx)
+        s.resolveCache(null) // LX can still be empty on the delayed retry.
     pending.reply(rpc({ track_info: { ...duet, interval: 130 } }))
     return s
 }
@@ -1377,6 +1383,75 @@ test('a confident QQ hit with both IDs can verify missing smartbox credits after
     assert.equal(params.songID, 21)
     assert.equal(s.selected.complete, true)
     assert.equal(s.request, null)
+})
+
+test('QQ can verify a smartbox duet below the score cutoff when the player supplies an album', () => {
+    const s = interruptedDuet({ album: 'Studio' })
+    const full = { ...duet, album: { name: 'Studio' } }
+    const sparse = s.recordingsById.get('qqMusicId:m21').recordings[0]
+    assert.equal(Match.eligible(s.target, sparse), null)
+    s.replyRpc('DoSearchForQQMusicLite', qqSearch(full))
+    assert.equal(s.selected.marks, 0)
+    assert.deepEqual(Array.from(sparse.artists), ['Lyra'])
+    s.replyRpc('get_song_detail_yqq', rpc({ track_info: full }))
+    s.replyRpc('GetPlayLyricInfo', rpc({ lyric: qrc }))
+    assert.equal(s.selected.marks, 2)
+    assert.equal(s.selected.complete, true)
+    assert.equal(s.request, null)
+})
+
+test('QQ verifies both IDs without LX and ends the search on confirmed duet QRC', () => {
+    const s = interruptedDuet({ lx: false })
+    s.replyRpc('DoSearchForQQMusicLite', qqSearch(duet))
+    assert.equal(s.lines.length, 0)
+    s.replyRpc('get_song_detail_yqq', rpc({ track_info: duet }))
+    const params = s.replyRpc('GetPlayLyricInfo', rpc({ lyric: qrc }))
+    assert.equal(params.songID, 21)
+    assert.equal(s.selected.marks, 2)
+    assert.equal(s.selected.complete, true)
+    assert.equal(s.request, null)
+})
+
+test('an unavailable QQ detail leaves eligible duet QRC as a tentative fallback without LX', () => {
+    for (const [status, info] of [[200, null], [503, null], [200, { mid: 'm21', id: 21 }],
+        [200, { mid: 'm21' }], [200, { id: 21 }], [200, {}]]) {
+        const s = interruptedDuet({ lx: false })
+        s.replyRpc('DoSearchForQQMusicLite', qqSearch(duet))
+        s.replyRpc('get_song_detail_yqq', info ? rpc({ track_info: info }) : null, status)
+        s.replyRpc('GetPlayLyricInfo', rpc({ lyric: qrc }))
+        assert.deepEqual(Array.from(s.recordingsById.get('qqMusicId:m21').recordings[0].artists), ['Lyra'])
+        assert.equal(s.selected.marks, 2)
+        assert.equal(s.selected.confident, false)
+        assert.equal(s.selected.complete, false)
+        s.reply('songmid=m21', null)
+        s.reply('qqMusicId=m21', null)
+        s.reply('qqMusicId=21', null)
+        assert.match(s.request.url, /cloudsearch/)
+    }
+})
+
+test('a failed QQ verification cannot rescue an ineligible hit or replace LX lines', () => {
+    for (const options of [{ album: 'Studio', lx: false }, { album: 'Studio' }, {}]) {
+        const s = interruptedDuet(options)
+        s.replyRpc('DoSearchForQQMusicLite', qqSearch({ ...duet, album: options.album }))
+        s.replyRpc('get_song_detail_yqq', null, 503)
+        assert.match(s.request.url, /cloudsearch/)
+        assert.equal(s.lines.length, options.lx === false ? 0 : 2)
+        assert.deepEqual(Array.from(s.recordingsById.get('qqMusicId:m21').recordings[0].artists), ['Lyra'])
+    }
+})
+
+test('without LX a conflicting QQ detail still rules out the duet lookup', () => {
+    for (const changed of [{ id: 22 }, { mid: 'm22' }, { title: 'Sample (Live)' },
+        { singer: ['Another'] }, { interval: 130 }, { singer: undefined, interval: 130 },
+        { singer: undefined, id: 22 }, { mid: undefined, title: 'Sample (Live)' },
+        { mid: undefined, id: undefined, title: 'Sample (Live)' }]) {
+        const s = interruptedDuet({ lx: false })
+        s.replyRpc('DoSearchForQQMusicLite', qqSearch(duet))
+        s.replyRpc('get_song_detail_yqq', rpc({ track_info: { ...duet, ...changed } }))
+        assert.match(s.request.url, /cloudsearch/)
+        assert.equal(s.lines.length, 0)
+    }
 })
 
 test('both QQ IDs and explicit verified credits must match before filling a sparse hit', () => {
