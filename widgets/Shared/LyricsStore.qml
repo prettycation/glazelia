@@ -353,8 +353,14 @@ QtObject {
             scheduleRefresh()
             return
         }
-        if (!selected)
+        if (!selected) {
+            // A duration correction can leave no fallback on screen. Reuse
+            // refresh() so manual lyrics still win and stale retries stop.
+            const cached = cache.get(trackKey)
+            if (!lines.length && cached?.selected && sameDuration(cached.duration) && recheck(cached.selected))
+                refresh()
             return
+        }
         const previous = selected
         reconsider(timedResult(), fallbacks)
         if (!selected || (!request && !waitingForPlayback
@@ -681,10 +687,10 @@ QtObject {
         if (!song && previous && keys.every(key => recordingsById.get(key) === previous))
             return previous.recordings
         const aliases = new Set(keys)
-        // Retries often return the same metadata in new objects. Keep the
-        // latest object so QQ can enrich a sparse search hit in place.
+        // Identical credits on different IDs must stay independent when
+        // QQ later supplies additional singers for just one mid.
         const linked = new Map()
-        const remember = record => linked.set(JSON.stringify(Match.recording(record)), record)
+        const remember = record => linked.set(JSON.stringify([record.mid, record.id, Match.recording(record)]), record)
         for (const key of keys) {
             const known = recordingsById.get(key)
             if (known) {
@@ -882,12 +888,26 @@ QtObject {
         }, referer, QQ.searchBody(term))
     }
 
+    function completeQQCredits(detail: var) {
+        if (!Match.confident(target, detail))
+            return
+        const names = artists => Match.credits(artists.join("/")).map(Match.key)
+        const confirmed = names(detail.artists)
+        for (const hit of recordingsById.get("qqMusicId:" + detail.mid).recordings) {
+            if (hit.mid !== detail.mid || (hit.id && hit.id !== detail.id))
+                continue
+            const earlier = names(hit.artists)
+            if (earlier.length < confirmed.length && earlier.every(name => confirmed.includes(name)))
+                hit.artists = detail.artists
+        }
+    }
+
     function tryQQ(songs: var, done: var) {
         if (!songs.length) {
             done()
             return
         }
-        const song = songs.shift()
+        let song = songs.shift()
         let confident = Match.confidence(target, linkRecordings(qqKeys(song)))
         const next = () => store.tryQQ(songs, done)
         if (confident === null || (!confident && lines.length && song.id)) {
@@ -931,19 +951,24 @@ QtObject {
         readJson("qq", endpoint, (data, blocked) => {
             if (limited(blocked))
                 return
-            const detail = QQ.normalize(QQ.result(data)?.track_info, song)
+            const detail = QQ.normalize(QQ.result(data)?.track_info, {
+                title: song.title, album: song.album, duration: song.duration
+            })
             if (detail?.mid === song.mid) {
-                // Fill in the original hit so every linked ID sees the detail.
-                Object.assign(song, detail)
-                confident = Match.confidence(store.target, store.linkRecordings(store.qqKeys(song), song))
+                // Only explicit detail credits can fill earlier omissions.
+                // Keep the search hits as independent duration and edition checks.
+                if (detail.artists.length)
+                    store.completeQQCredits(detail)
+                else
+                    detail.artists = song.artists
+                confident = Match.confidence(store.target, store.linkRecordings(store.qqKeys(detail), detail))
                 if (confident === null) {
                     next()
                     return
                 }
                 // A tentative detail constrains the mid without authorizing
                 // a new numeric lookup. Its ID still constrains AMLL search.
-                if (!confident)
-                    song.id = ""
+                song = confident ? detail : Object.assign({}, detail, { id: "" })
                 if (confident && detail.id) {
                     nativeLyrics()
                     return

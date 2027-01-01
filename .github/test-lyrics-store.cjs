@@ -38,6 +38,7 @@ const ncm = (id, dt = 100000) => ({ id, name: target.title, ar: [{ name: 'Lyra' 
 const search = (...songs) => ({ result: { songs } })
 const rpc = data => ({ code: 0, request: { code: 0, data } })
 const qqSong = { id: 21, mid: 'm21', title: 'Sample', singer: [{ name: 'Lyra' }], interval: 100 }
+const duet = { ...qqSong, singer: [{ name: 'Lyra' }, { name: 'Vega' }] }
 const qqSearch = (...item_song) => rpc({ body: { item_song } })
 const qq = qqSearch(qqSong)
 const qrc = '<QrcInfos><Lyric_1 LyricType="1" LyricContent="[1000,900]甲(1000,400)乙(1400,500)&#10;'
@@ -530,6 +531,73 @@ test('duration recovery restores completed YRC over LX after temporary ineligibi
         assert.equal(s.request, null)
         assert.equal(s.calls.length, count)
     }
+})
+
+function suspendedYrc(playing) {
+    const s = fixture()
+    s.scheduleRefresh = () => s.refresh()
+    s.lookup.restart = () => s.startOnline()
+    s.refresh()
+    s.reply('cloudsearch', search(ncm(10, 97000)))
+    s.reply('v1?id=10', { yrc: { lyric: yrc }, ytlrc: { lyric: line } })
+    assert.equal(s.selected.complete, true)
+    s.playing = playing
+    s.duration = 103
+    s.checkDuration()
+    assert.equal(s.selected, null)
+    assert.equal(s.waitingForPlayback, !playing)
+    return s
+}
+
+test('a paused track with no fallback restores cached YRC before playback resumes', () => {
+    const s = suspendedYrc(false)
+    const cached = s.cache.get(s.trackKey)
+    s.duration = 100
+    s.checkDuration()
+    assert.equal(s.lines, cached.lines)
+    assert.equal(s.selected.complete, true)
+    assert.equal(s.translationLines, cached.translation)
+    assert.equal(s.waitingForPlayback, false)
+    assert.equal(s.lookupPending, false)
+    assert.equal(s.calls.length, 2)
+})
+
+test('restoring YRC without a fallback cancels a pending line-only retry', () => {
+    const s = suspendedYrc(true)
+    s.reply('cloudsearch', null, 429)
+    s.reply('musicu.fcg', null, 429)
+    s.reply('lyrics/search', null, 429)
+    s.reply('man=yes', null, 429)
+    const pending = s.request
+    assert.match(pending.url, /lrclib.net/)
+    s.duration = 100
+    s.checkDuration()
+    pending.reply([{ trackName: 'Sample', artistName: 'Lyra', duration: 100, syncedLyrics: line }])
+    assert.equal(s.selected.marks, 2)
+    assert.equal(s.cache.get(s.trackKey).selected.marks, 2)
+    assert.equal(pending.aborted, true)
+    assert.equal(s.request, null)
+})
+
+test('duration recovery respects manual LRC and new conflicts with cached YRC', () => {
+    const manual = suspendedYrc(false)
+    manual.FileStore = { exists: () => true, read: () => line }
+    manual.duration = 100
+    manual.checkDuration()
+    assert.equal(manual.lines.length, 2)
+    assert.equal(manual.wordTimed(manual.lines), false)
+    const rows = manual.lines
+    manual.duration = 101
+    manual.checkDuration()
+    assert.equal(manual.lines, rows)
+
+    const conflict = suspendedYrc(true)
+    conflict.reply('cloudsearch', search(ncm(10, 130000)))
+    const pending = conflict.request
+    conflict.duration = 100
+    conflict.checkDuration()
+    assert.equal(conflict.request, pending)
+    assert.equal(conflict.selected, null)
 })
 
 function temporaryLxFallback(temporary) {
@@ -1053,11 +1121,73 @@ test('verified QQ details can complete a duet even when the search omitted a sin
             s.offer({ lines: s.parseLrc(line) })
         s.searchQQ()
         s.replyRpc('DoSearchForQQMusicLite', qqSearch({ ...qqSong, id: undefined, interval: undefined }))
-        const detail = { ...qqSong, singer: [{ name: 'Lyra' }, { name: 'Vega' }] }
-        s.replyRpc('get_song_detail_yqq', rpc({ track_info: detail }))
+        s.replyRpc('get_song_detail_yqq', rpc({ track_info: duet }))
         s.replyRpc('GetPlayLyricInfo', rpc({ lyric: qrc }))
         assert.equal(s.selected.complete, true)
         assert.equal(s.request, null)
+    }
+})
+
+function interruptedDuet() {
+    const s = fixture({ target: { ...target, artists: ['Lyra', 'Vega'] }, preferredSource: 'qq' })
+    s.resolveCache({ lyric: line })
+    s.replyRpc('DoSearchForQQMusicLite', null)
+    s.reply('smartbox', { data: { song: { itemlist: [{ mid: 'm21', name: 'Sample', singer: 'Lyra' }] } } })
+    const pending = s.request
+    assert.equal(JSON.parse(pending.body).request.method, 'get_song_detail_yqq')
+    s.trackKey = 'other'
+    s.refresh()
+    assert.equal(pending.aborted, true)
+    s.trackKey = 'key'
+    s.refresh()
+    s.resolveCache({ lyric: line })
+    pending.reply(rpc({ track_info: { ...duet, interval: 130 } }))
+    return s
+}
+
+test('verified QQ detail completes earlier smartbox credits after an interrupted duet lookup', () => {
+    const s = interruptedDuet()
+    s.replyRpc('DoSearchForQQMusicLite', qqSearch({ ...qqSong, id: undefined }))
+    s.replyRpc('get_song_detail_yqq', rpc({ track_info: duet }))
+    const params = s.replyRpc('GetPlayLyricInfo', rpc({ lyric: qrc }))
+    assert.equal(params.songID, 21)
+    assert.equal(Qt.atob(params.singerName), 'Lyra, Vega')
+    assert.equal(s.selected.complete, true)
+    assert.equal(s.request, null)
+})
+
+test('QQ detail cannot complete earlier credits using singers inherited from search', () => {
+    const s = interruptedDuet()
+    s.replyRpc('DoSearchForQQMusicLite', qqSearch({ ...duet, id: undefined }))
+    s.replyRpc('get_song_detail_yqq', rpc({ track_info: { mid: 'm21', id: 21 } }))
+    assert.match(s.request.url, /cloudsearch/)
+    assert.equal(s.selected.marks, 0)
+})
+
+test('QQ detail cannot overwrite the duration of the current search hit', () => {
+    const s = fixture({ remainingSources: ['netease'] })
+    const rows = s.parseLrc(line)
+    s.offer({ lines: rows })
+    s.searchQQ()
+    s.replyRpc('DoSearchForQQMusicLite', qqSearch({ ...qqSong, id: undefined, interval: 104 }))
+    s.replyRpc('get_song_detail_yqq', rpc({ track_info: qqSong }))
+    assert.match(s.request.url, /cloudsearch/)
+    assert.equal(s.lines, rows)
+})
+
+test('QQ detail preserves conflicting evidence and sparse credits on other linked IDs', () => {
+    for (const changed of [{ interval: 104 }, { title: 'Sample (Live)' }, { singer: 'Another' },
+        { id: 22 }, { mid: 'other' }]) {
+        const s = interruptedDuet()
+        const earlier = { ...qqSong, id: undefined, ...changed }
+        s.qqCandidates(qqSearch(earlier))
+        if (changed.mid)
+            s.linkRecordings(['qqMusicId:m21', 'qqMusicId:other'])
+        s.replyRpc('DoSearchForQQMusicLite', qqSearch({ ...qqSong, id: undefined }))
+        if (s.request?.body)
+            s.replyRpc('get_song_detail_yqq', rpc({ track_info: duet }))
+        assert.match(s.request.url, /cloudsearch/)
+        assert.equal(s.selected.marks, 0)
     }
 })
 
