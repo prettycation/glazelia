@@ -379,6 +379,10 @@ QtObject {
         }
         const previous = selected
         reconsider(timedResult(), fallbacks)
+        // A duration correction can interrupt the first lookup before finish()
+        // has saved any lyrics. Keep the candidates without starting a cooldown.
+        if (!selected && fallbacks.length && (request || cache.get(trackKey)?.at === undefined))
+            cacheTrack({ duration: lookupDuration, fallbacks, recordingsById })
         if (!selected || (!request && !waitingForPlayback
                 && (previous.confident !== selected.confident || previous.short !== selected.short)))
             scheduleRefresh()
@@ -408,16 +412,24 @@ QtObject {
             return
         }
         const cached = cache.get(trackKey)
-        if (cached?.at !== undefined && sameDuration(cached.duration)
-                && (!cached.plainRecording || Match.eligible(target, cached.plainRecording))
-                && (!cached.pureRecordings || Match.confidence(target, cached.pureRecordings))) {
-            plainLyrics = cached.plain
-            plainRecording = cached.plainRecording
-            if (cached.selected || (cached.fallbacks.length && !cached.pureRecordings))
-                reconsider(cached, cached.fallbacks)
-            lookupPending = !!cached.selected && !selected
-            if (!lookupPending && (selected?.complete || Date.now() - cached.at < 60000)) {
+        if (cached?.duration !== undefined && sameDuration(cached.duration)) {
+            const fresh = cached.at !== undefined && Date.now() - cached.at < 60000
+            if (fresh && cached.pureRecordings && Match.confidence(target, cached.pureRecordings)) {
                 pureRecordings = cached.pureRecordings
+                lookupPending = false
+                return
+            }
+            if (cached.plainRecording && Match.eligible(target, cached.plainRecording)) {
+                plainLyrics = cached.plain
+                plainRecording = cached.plainRecording
+            }
+            // Timed alternatives belong to independent recordings. A stale
+            // instrumental verdict or plain lyric cannot rule them out.
+            if (cached.selected || cached.fallbacks.length)
+                reconsider(cached.selected ? cached : timedResult(), cached.fallbacks)
+            const miss = !cached.selected && !cached.pureRecordings && !cached.plainRecording
+            if (selected?.complete || (fresh && (selected || plainLyrics || miss))) {
+                lookupPending = false
                 return
             }
         }
@@ -911,7 +923,7 @@ QtObject {
         for (const hit of recordingsById.get("qqMusicId:" + detail.mid).recordings) {
             if (hit.mid !== detail.mid || (hit.id && hit.id !== detail.id))
                 continue
-            hit.artists = Match.completeCredits(hit.artists, detail.artists)
+            hit.artists = Match.completeCredits(hit.artists, detail.artists, target.artists)
         }
     }
 

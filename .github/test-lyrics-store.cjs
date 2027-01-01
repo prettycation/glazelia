@@ -607,6 +607,95 @@ function finishSuspendedRetry(s, syncedLyrics) {
     assert.equal(s.request, null)
 }
 
+function suspendFirstLookup() {
+    const s = fixture()
+    s.scheduleRefresh = () => s.refresh()
+    s.lookup.restart = () => s.startOnline()
+    s.refresh()
+    s.reply('cloudsearch', search(ncm(10, 97000)))
+    s.reply('v1?id=10', { lrc: { lyric: line }, tlyric: { lyric: line } })
+    const pending = s.request
+    assert.match(pending.url, /ncmMusicId=10/)
+    s.duration = 103
+    s.checkDuration()
+    assert.equal(pending.aborted, true)
+    assert.equal(s.cache.get(s.trackKey).at, undefined)
+    assert.equal(s.lines.length, 0)
+    return s
+}
+
+test('line timing from an interrupted first lookup survives an empty retry', () => {
+    const s = suspendFirstLookup()
+    s.reply('cloudsearch', null, 429)
+    finishSuspendedRetry(s)
+    const count = s.calls.length
+    s.duration = 100
+    s.checkDuration()
+    assert.equal(s.lines.length, 2)
+    assert.equal(s.translationLines.length, 2)
+    s.refresh()
+    assert.equal(s.lines.length, 2)
+    assert.equal(s.calls.length, count)
+})
+
+test('a conflicting retry rules out lyrics from the interrupted first lookup', () => {
+    const s = suspendFirstLookup()
+    s.reply('cloudsearch', search(ncm(10, 130000)))
+    finishSuspendedRetry(s)
+    s.duration = 100
+    s.checkDuration()
+    s.refresh()
+    assert.equal(s.lines.length, 0)
+    assert.equal(s.selected, null)
+})
+
+for (const kind of ['instrumental', 'plain text']) {
+    test('paused YRC recovers when cached ' + kind + ' no longer matches', () => {
+        const s = suspendedYrc(true)
+        const original = s.cache.get(s.trackKey)
+        if (kind === 'instrumental') {
+            s.reply('cloudsearch', search(ncm(11, 106000)))
+            s.reply('v1?id=11', { pureMusic: true })
+            assert.ok(s.pureRecordings)
+        } else {
+            for (const part of ['cloudsearch', 'musicu.fcg', 'lyrics/search', 'man=yes'])
+                s.reply(part, null, 429)
+            s.reply('lrclib.net', [{ trackName: 'Sample', artistName: 'Lyra', duration: 106, plainLyrics: '甲乙' }])
+            s.reply('search.kuwo.cn', null, 404)
+            assert.equal(s.plainLyrics, '甲乙')
+        }
+        assert.equal(s.request, null)
+        const count = s.calls.length
+        s.playing = false
+        s.duration = 100
+        s.checkDuration()
+        assert.equal(s.selected?.complete, true)
+        assert.equal(s.lines, original.lines)
+        assert.equal(s.translationLines, original.translation)
+        assert.equal(s.pureRecordings, null)
+        assert.equal(s.plainLyrics, '')
+        assert.equal(s.plainRecording, null)
+        assert.equal(s.waitingForPlayback, false)
+        s.refresh()
+        assert.equal(s.lines, original.lines)
+        assert.equal(s.calls.length, count)
+    })
+}
+
+test('a still-valid instrumental verdict takes precedence over suspended timing', () => {
+    const s = suspendedYrc(true)
+    s.reply('cloudsearch', search(ncm(11, 102000)))
+    s.reply('v1?id=11', { pureMusic: true })
+    const count = s.calls.length
+    s.duration = 100
+    s.checkDuration()
+    s.refresh()
+    assert.ok(s.pureRecordings)
+    assert.equal(s.selected, null)
+    assert.equal(s.lines.length, 0)
+    assert.equal(s.calls.length, count)
+})
+
 for (const fallback of [null, line]) {
     test('suspended YRC survives a completed retry with ' + (fallback ? 'LRCLIB lines' : 'no lyrics'), () => {
         for (const reload of [false, true]) {
@@ -1269,6 +1358,24 @@ test('QQ can fill a missing duet credit after a smartbox hit without duration', 
     const params = s.replyRpc('GetPlayLyricInfo', rpc({ lyric: qrc }))
     assert.equal(Qt.atob(params.singerName), singer.join(', '))
     assert.equal(s.selected.complete, true)
+})
+
+test('QQ smartbox keeps both lyric endpoints when both detail singers use CV aliases', () => {
+    const aliases = ['角色一（CV：Lyra）', '角色二（CV：Vega）']
+    for (const singer of [aliases, aliases.slice().reverse()]) {
+        const s = fixture({ target: { ...target, artists: ['Lyra', 'Vega'] }, preferredSource: 'qq' })
+        s.startOnline()
+        s.replyRpc('DoSearchForQQMusicLite', null)
+        s.reply('smartbox', { data: { song: { itemlist: [{ mid: 'm21', name: 'Sample', singer: 'Lyra' }] } } })
+        s.replyRpc('get_song_detail_yqq', rpc({ track_info: { ...duet, singer } }))
+        const params = s.replyRpc('GetPlayLyricInfo', null)
+        assert.equal(params.songID, 21)
+        assert.equal(Qt.atob(params.singerName), singer.join(', '))
+        s.reply('songmid=m21', { lyric: words })
+        assert.equal(s.selected.complete, true)
+        assert.equal(s.lines.length, 2)
+        assert.equal(s.request, null)
+    }
 })
 
 test('QQ detail cannot complete two earlier credits with a single CV alias', () => {

@@ -142,7 +142,7 @@ function matchArtists(target, artists, allowAliases) {
         const split = credits(typeof entry === "string" ? entry : entry?.name)
         for (const name of split) {
             const other = allowAliases && split.length === 1 ? aliases(entry).slice(0, 8).concat(artistNames(name)) : []
-            names.push({ credit: name, name: key(name), other: other.map(key).filter(alias => alias.length >= 2) })
+            names.push({ name: key(name), other: other.map(key).filter(alias => alias.length >= 2) })
         }
     }
     const wanted = target.map(key)
@@ -165,22 +165,27 @@ function matchArtists(target, artists, allowAliases) {
                     && !wanted.some((artist, k) => k !== i && entry.other.includes(artist))
             })
         }
-        if (index >= 0)
+        if (index >= 0) {
             used.add(index)
+            names[index].matched = target[i]
+        }
         if (i === 0 && index === 0)
             lead = true
     }
     return { used, names, lead }
 }
 
-// Keep the spelling that matched a sparse search hit. A hit without a
-// duration cannot independently verify an alias from the detail response.
-function completeCredits(earlier, confirmed) {
+// A sparse hit without a duration cannot verify a CV alias independently.
+// Keep its original credits and use the player's spelling for missing singers.
+function completeCredits(earlier, confirmed, target) {
     const wanted = credits(earlier.join("/"))
     const { used, names } = matchArtists(wanted, confirmed, true)
     if (used.size !== wanted.length || used.size === names.length)
         return earlier
-    return wanted.concat(names.filter((_, i) => !used.has(i)).map(entry => entry.credit))
+    const verified = matchArtists(target, confirmed, true)
+    if (verified.used.size !== target.length || verified.used.size !== names.length)
+        return earlier
+    return wanted.concat(verified.names.filter((_, i) => !used.has(i)).map(entry => entry.matched))
 }
 
 function artistScore(target, artists, allowAliases) {
