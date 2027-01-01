@@ -940,6 +940,22 @@ QtObject {
             hit.artists = qqCredits(hit, detail)
     }
 
+    function tentativeQQDetail(song: var, info: var, detail: var): bool {
+        if (!detail) {
+            // An ID-less reply can veto this request but cannot change the group.
+            const partial = QQ.normalize(Object.assign({}, info, { mid: song.mid }), song)
+            return Match.confident(target, partial)
+        }
+        if ((detail.mid && detail.mid !== song.mid) || (detail.id && detail.id !== song.id))
+            return false
+        // One matching ID constrains the original search pair. Keep the pair
+        // on this evidence so a later full reply can verify sparse credits.
+        const evidence = Object.assign({}, detail, { mid: song.mid, id: song.id })
+        if (!evidence.artists.length)
+            evidence.artists = song.artists
+        return Match.confidence(target, linkRecordings(qqKeys(song), evidence)) !== null
+    }
+
     function tryQQ(songs: var, done: var) {
         if (!songs.length) {
             done()
@@ -998,12 +1014,8 @@ QtObject {
                 title: song.title, album: song.album, duration: song.duration
             })
             if (verifyCredits && (detail?.mid !== song.mid || detail.id !== song.id)) {
-                // Check even an ID-less reply for conflicting metadata. Use
-                // search defaults only to assess the original tentative lyric.
-                const partial = QQ.normalize(detail ? info : Object.assign({}, info, { mid: song.mid }), song)
-                if (confident === false && !store.lines.length
-                    && (!partial.mid || partial.mid === song.mid) && (!partial.id || partial.id === song.id)
-                    && Match.confident(store.target, partial))
+                const eligible = store.tentativeQQDetail(song, info, detail)
+                if (confident === false && !store.lines.length && eligible)
                     nativeLyrics()
                 else
                     next()
