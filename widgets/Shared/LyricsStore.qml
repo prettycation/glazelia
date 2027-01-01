@@ -555,7 +555,7 @@ QtObject {
             xhr.setRequestHeader("Lrclib-Client", "Glazelia (https://github.com/prettycation/glazelia)")
         xhr.onreadystatechange = function() {
             if (xhr.readyState === XMLHttpRequest.DONE && store.request === xhr)
-                store.readResponse(xhr, complete)
+                store.readResponse(xhr, complete, url.startsWith("https://search.kuwo.cn/r.s?"))
         }
         pendingHandler = complete
         timeout.interval = wait
@@ -566,14 +566,14 @@ QtObject {
             xhr.send()
     }
 
-    function readResponse(xhr: var, handler: var) {
+    function readResponse(xhr: var, handler: var, kuwoSearch: bool) {
         timeout.stop()
         request = null
         pendingHandler = null
         let result = null
         if (xhr.status === 200) {
             try {
-                result = JSON.parse(xhr.responseText)
+                result = JSON.parse(kuwoSearch ? kuwoSearchJson(xhr.responseText) : xhr.responseText)
             } catch (error) {
                 result = null
             }
@@ -917,14 +917,27 @@ QtObject {
         }, referer, QQ.searchBody(term))
     }
 
+    function qqCredits(hit: var, detail: var): var {
+        if (hit.mid !== detail.mid || (hit.id && hit.id !== detail.id))
+            return hit.artists
+        return Match.completeCredits(hit.artists, detail.artists, target.artists)
+    }
+
+    // Try a detail request only if filling missing singers alone could
+    // confirm the entire group. Search credits cannot change cached hits.
+    function canVerifyQQCredits(song: var, recordings: var): bool {
+        return !!song.mid && Match.confident(target, song) && recordings.every(hit => {
+            if (hit.mid === song.mid && hit.id && hit.id !== song.id)
+                return false
+            return Match.confident(target, Object.assign({}, hit, { artists: qqCredits(hit, song) }))
+        })
+    }
+
     function completeQQCredits(detail: var) {
         if (!Match.confident(target, detail))
             return
-        for (const hit of recordingsById.get("qqMusicId:" + detail.mid).recordings) {
-            if (hit.mid !== detail.mid || (hit.id && hit.id !== detail.id))
-                continue
-            hit.artists = Match.completeCredits(hit.artists, detail.artists, target.artists)
-        }
+        for (const hit of recordingsById.get("qqMusicId:" + detail.mid).recordings)
+            hit.artists = qqCredits(hit, detail)
     }
 
     function tryQQ(songs: var, done: var) {
@@ -933,9 +946,11 @@ QtObject {
             return
         }
         let song = songs.shift()
-        let confident = Match.confidence(target, linkRecordings(qqKeys(song)))
+        const recordings = linkRecordings(qqKeys(song))
+        let confident = Match.confidence(target, recordings)
         const next = () => store.tryQQ(songs, done)
-        if (confident === null || (!confident && lines.length && song.id)) {
+        const verifyCredits = !confident && lines.length > 0 && !!song.id
+        if (confident === null || (verifyCredits && !canVerifyQQCredits(song, recordings))) {
             next()
             return
         }
@@ -969,7 +984,7 @@ QtObject {
             if (!limited(blocked))
                 store.acceptQQ(QQ.result(data), song, confident, legacy)
         }, referer, QQ.lyricBody(song))
-        if (song.id) {
+        if (song.id && !verifyCredits) {
             nativeLyrics()
             return
         }
@@ -979,6 +994,10 @@ QtObject {
             const detail = QQ.normalize(QQ.result(data)?.track_info, {
                 title: song.title, album: song.album, duration: song.duration
             })
+            if (verifyCredits && (detail?.mid !== song.mid || detail.id !== song.id || !detail.artists.length)) {
+                next()
+                return
+            }
             if (detail?.mid === song.mid) {
                 // Only explicit detail credits can fill earlier omissions.
                 // Keep the search hits as independent duration and edition checks.
@@ -1123,6 +1142,20 @@ QtObject {
                 store.searchKuwo()
             else
                 store.finish()
+        })
+    }
+
+    // r.s sometimes returns single-quoted strings even with rformat=json.
+    // Normalize only string delimiters and escapes, leaving validation to JSON.parse.
+    function kuwoSearchJson(text: string): string {
+        if (!text.includes("'"))
+            return text
+        return text.replace(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'/g, token => {
+            if (token[0] === '"')
+                return token
+            const body = token.slice(1, -1).replace(/\\.|"/g, part =>
+                part === "\\'" ? "'" : part === '"' ? '\\"' : part)
+            return '"' + body + '"'
         })
     }
 

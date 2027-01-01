@@ -65,7 +65,10 @@ function fixture(options = {}) {
         send(body) { this.body = body; calls.push(this) }
         abort() { this.aborted = true; this.reply(null, 0) }
         reply(data, status = 200) {
-            Object.assign(this, { status, readyState: Request.DONE, responseText: JSON.stringify(data) })
+            this.replyRaw(JSON.stringify(data), status)
+        }
+        replyRaw(responseText, status = 200) {
+            Object.assign(this, { status, readyState: Request.DONE, responseText })
             this.onreadystatechange()
         }
     }
@@ -1005,6 +1008,34 @@ test('LRCLIB and Kuwo remain available after complete misses', () => {
     assert.equal(s.request, null)
 })
 
+test('Kuwo accepts single-quoted search hits with escaped apostrophes and embedded quotes', () => {
+    const title = 'It\'s "Blue" \\ 泡沫'
+    const s = fixture({ target: { ...target, title } })
+    s.searchKuwo()
+    s.request.replyRaw(String.raw`{'abslist':[{'MUSICRID':'MUSIC_250775111','SONGNAME':'It\'s "Blue" \\ \u6ce1沫',
+        'ARTIST':'Lyra','DURATION':'100',"ALBUM":"A's \"Side\""}]}`)
+    s.reply('musicId=250775111', { data: { lrclist: [{ time: '1', lineLyric: '甲乙' }] } })
+    assert.equal(s.lines[0].words, '甲乙')
+    assert.equal(s.request, null)
+})
+
+test('Kuwo rejects executable and malformed search responses and keeps lyric JSON strict', () => {
+    const hit = "{'abslist':[{'MUSICRID':'MUSIC_99','SONGNAME':'Sample','ARTIST':'Lyra'}]}"
+    for (const raw of ['(store.executed = true, ' + hit + ')', hit.slice(0, -1), hit.replace('Lyra', "Lyra'")]) {
+        const s = fixture()
+        s.searchKuwo()
+        s.request.replyRaw(raw)
+        assert.equal(s.executed, undefined)
+        assert.equal(s.request, null)
+        assert.equal(s.calls.length, 1)
+    }
+    const s = fixture()
+    s.searchKuwo()
+    s.request.reply({ abslist: [{ SONGNAME: 'Sample', ARTIST: 'Lyra', MUSICRID: 'MUSIC_99' }] })
+    s.request.replyRaw("{'data':{'lrclist':[{'time':'1','lineLyric':'甲乙'}]}}")
+    assert.equal(s.lines.length, 0)
+})
+
 test('a failed upgrade preserves cached LRCLIB text until a replacement arrives', () => {
     let now = 0
     const s = fixture({ Date: { now: () => now } })
@@ -1335,6 +1366,42 @@ test('verified QQ detail completes earlier smartbox credits after an interrupted
     assert.equal(Qt.atob(params.singerName), 'Lyra, Vega')
     assert.equal(s.selected.complete, true)
     assert.equal(s.request, null)
+})
+
+test('a confident QQ hit with both IDs can verify missing smartbox credits after interruption', () => {
+    const s = interruptedDuet()
+    s.replyRpc('DoSearchForQQMusicLite', qqSearch(duet))
+    const detail = s.replyRpc('get_song_detail_yqq', rpc({ track_info: duet }))
+    assert.equal(detail.song_mid, 'm21')
+    const params = s.replyRpc('GetPlayLyricInfo', rpc({ lyric: qrc }))
+    assert.equal(params.songID, 21)
+    assert.equal(s.selected.complete, true)
+    assert.equal(s.request, null)
+})
+
+test('both QQ IDs and explicit verified credits must match before filling a sparse hit', () => {
+    for (const changed of [{ mid: 'm22' }, { id: 22 }, { id: undefined }, { singer: undefined },
+        { singer: ['Lyra'] }, { singer: ['Lyra', 'Nova'] }, { interval: 104 }]) {
+        const s = interruptedDuet()
+        s.replyRpc('DoSearchForQQMusicLite', qqSearch(duet))
+        s.replyRpc('get_song_detail_yqq', rpc({ track_info: { ...duet, ...changed } }))
+        assert.match(s.request.url, /cloudsearch/)
+        assert.equal(s.selected.marks, 0)
+        assert.deepEqual(Array.from(s.recordingsById.get('qqMusicId:m21').recordings[0].artists), ['Lyra'])
+    }
+})
+
+test('a full QQ hit skips credit verification if another recording check would still fail', () => {
+    for (const changed of [{ interval: 104 }, { title: 'Sample (Live)' }, { singer: 'Another' },
+        { id: 22 }, { mid: 'other' }]) {
+        const s = interruptedDuet()
+        s.qqCandidates(qqSearch({ ...qqSong, id: undefined, ...changed }))
+        if (changed.mid)
+            s.linkRecordings(['qqMusicId:m21', 'qqMusicId:other'])
+        s.replyRpc('DoSearchForQQMusicLite', qqSearch(duet))
+        assert.match(s.request.url, /cloudsearch/)
+        assert.equal(s.selected.marks, 0)
+    }
 })
 
 test('QQ detail completes sparse singer credits using CV aliases in either order', () => {
