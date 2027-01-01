@@ -32,15 +32,28 @@ QtObject {
     property real playhead: 0
     property real anchorPosition: 0
     property real anchorTime: 0
+    property real pendingOffset: 0
 
     function estimate(): real {
         const value = player.playing ? anchorPosition + (Date.now() - anchorTime) / 1000 : anchorPosition
         return Math.max(0, player.duration > 0 ? Math.min(player.duration, value) : value)
     }
     function anchor(position: real) {
+        pendingOffset = 0
         anchorPosition = Math.max(0, position)
         anchorTime = Date.now()
         playhead = estimate()
+    }
+    function syncPosition() {
+        const offset = player.position - estimate()
+        // One late position update is common. Two similar offsets confirm
+        // a small backward seek without resetting the clock on every tick.
+        const backward = offset <= -0.5
+        if (!player.playing || offset > 0.02 || offset < -1.5
+                || (backward && Math.abs(offset - pendingOffset) <= 0.25))
+            anchor(player.position)
+        else
+            pendingOffset = backward ? offset : 0
     }
 
     onTrackKeyChanged: anchor(player.position)
@@ -51,11 +64,7 @@ QtObject {
     readonly property Connections playerConnections: Connections {
         target: store.player
         function onPlayingChanged() { store.anchor(store.player.position) }
-        function onPositionChanged() {
-            const ahead = store.player.position - store.estimate()
-            if (!store.player.playing || ahead > 0.02 || ahead < -1.5)
-                store.anchor(store.player.position)
-        }
+        function onPositionChanged() { store.syncPosition() }
     }
     readonly property Timer clock: Timer {
         interval: store.mediaActive ? 33 : store.lyricsActive ? 50 : 1000

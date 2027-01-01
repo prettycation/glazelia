@@ -2,6 +2,11 @@
 
 Glazelia is derived from Yasbelestia by AshbornXS (see the original copyright and MIT text in LICENSE). The following license notices accompany the incorporated or adapted third-party code credited in README.md.
 
+## Lyrics libraries
+
+The [lyrics library notices](widgets/Shared/vendor/NOTICE.md) include the upstream versions,
+licenses and local changes for the format readers bundled with the theme.
+
 ## amnweb/yasb
 
 Source: https://github.com/amnweb/yasb

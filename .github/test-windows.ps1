@@ -69,8 +69,12 @@ public static class BarCheck {
 try {
     node "$PSScriptRoot/test-disks.cjs"
     if ($LASTEXITCODE) { throw 'Disk merge tests failed' }
-    node "$PSScriptRoot/test-lyrics.cjs"
-    if ($LASTEXITCODE) { throw 'Lyrics tests failed' }
+    foreach ($test in Get-ChildItem -Path $PSScriptRoot -Filter 'test-lyrics*.cjs' -File) {
+        node $test.FullName
+        if ($LASTEXITCODE) { throw "Lyrics tests failed: $($test.Name)" }
+    }
+    python "$PSScriptRoot/../tests/test_lx_lyrics.py"
+    if ($LASTEXITCODE) { throw 'LX lyrics cache tests failed' }
     foreach ($script in Get-ChildItem widgets -Filter '*.ps1' -Recurse) {
         $errors = $null
         [void][Management.Automation.Language.Parser]::ParseFile($script.FullName, [ref]$null, [ref]$errors)
@@ -91,6 +95,9 @@ try {
     & $wmcli --version
     # Copy the real theme, not a minimal stand-in.
     Copy-Item config.yaml, manifest.json, changelog.json, layouts, matugen, themes, widgets -Destination $env:YASB_CONFIG_HOME -Recurse -Force
+    if (!(Test-Path -LiteralPath "$env:YASB_CONFIG_HOME\widgets\Shared\vendor\NOTICE.md" -PathType Leaf)) {
+        throw 'Missing third-party notices for the bundled lyrics modules'
+    }
     for ($attempt = 1; $attempt -le 3; $attempt++) {
         & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$env:YASB_CONFIG_HOME\widgets\FrameWelcome\install-fonts.ps1"
         if ($LASTEXITCODE -eq 0) { break }
@@ -431,7 +438,8 @@ window_rules:
                     && lines[0].characterUnits.length === 2 && lines[0].words === "onetwo"
                     && !display[0].estimated && display[0].units.length === 2
                     && display[1].estimated && display[1].units[0].end > 0
-                    && LyricsStore.wordTimed(cues) && cues[0].characterUnits[0].end === .35
+                    && LyricsStore.wordTimed(lines) && !LyricsStore.wordTimed(cues) && !LyricsStore.wordTimed(yrc)
+                    && cues[0].characterUnits[0].end === .35
                     && estimated.length === 3 && estimated.every(line => line.estimated && line.units.length === 4)
                     && estimated[0].units[3].end > .35 && estimated[1].units[3].end === .5
                     && estimated[2].units[3].end === .5 && single.estimated && single.units[3].end === .6
@@ -642,7 +650,7 @@ window_rules:
     if ($log -match 'Some widgets have errors|could not load.*using the built-in bar|uses the default theme, its theme could not load|Error loading config|Traceback \(most recent call last\)') {
         throw 'YASB logged a theme/widget load failure'
     }
-    $workspaceErrors = Select-String -Path "$env:YASB_CONFIG_HOME\yasb.log" -Pattern '(?:FrameGlazeWM(?:Control)?|FrameUtilities|FrameStatus|FramePowerMenu|Popout|WifiStore|WifiDemand|FrameDashboard|OverviewPage|PerformancePage|MediaPage|FrameDesktop|DesktopOverlay|MediaStore|MonitorStore|LyricsStore|LyricsMatch|LyricsTtml|LyricsTiming|CloudLyrics|CloudLyricsLayout|RuntimeStore|WindowManagerStore|WiriStore|WiriWorkspaceList|FrameMedia|FrameClock|FrameDrawer|FrameWallpaperSync|FrameWallpapers|FrameWelcome|ThemeSettings|DiskMetrics)\.(?:qml|js).*(Error:|is not a type|Cannot assign|is not defined|Type .* unavailable)'
+    $workspaceErrors = Select-String -Path "$env:YASB_CONFIG_HOME\yasb.log" -Pattern '(?:FrameGlazeWM(?:Control)?|FrameUtilities|FrameStatus|FramePowerMenu|Popout|WifiStore|WifiDemand|FrameDashboard|OverviewPage|PerformancePage|MediaPage|FrameDesktop|DesktopOverlay|MediaStore|MonitorStore|Lyrics\w+|Shared[\\/]vendor[\\/][\w.-]+|CloudLyrics|CloudLyricsLayout|RuntimeStore|WindowManagerStore|WiriStore|WiriWorkspaceList|FrameMedia|FrameClock|FrameDrawer|FrameWallpaperSync|FrameWallpapers|FrameWelcome|ThemeSettings|DiskMetrics)\.(?:qml|m?js)\b.*(Error:|is not a type|Cannot assign|is not defined|\bunavailable\b|No such file|File not found)'
     if ($workspaceErrors) { $workspaceErrors | Out-Host; throw 'Theme widget emitted QML errors' }
     Write-Host 'PASS: real YASB 3.0 and GlazeWM integration'
 } finally {
