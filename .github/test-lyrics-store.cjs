@@ -39,6 +39,7 @@ const search = (...songs) => ({ result: { songs } })
 const rpc = data => ({ code: 0, request: { code: 0, data } })
 const qqSong = { id: 21, mid: 'm21', title: 'Sample', singer: [{ name: 'Lyra' }], interval: 100 }
 const duet = { ...qqSong, singer: [{ name: 'Lyra' }, { name: 'Vega' }] }
+const bilingualDuet = { ...duet, title: '样本', name: 'Sample' }
 const qqSearch = (...item_song) => rpc({ body: { item_song } })
 const qq = qqSearch(qqSong)
 const qrc = '<QrcInfos><Lyric_1 LyricType="1" LyricContent="[1000,900]甲(1000,400)乙(1400,500)&#10;'
@@ -1490,7 +1491,61 @@ for (const [missing, id] of [['mid', 'm21'], ['id', 21]]) {
     test(`QQ detail without ${missing} can keep a tentative duet QRC without completing credits`, () => {
         checkTentativeDuetQrc({ [missing]: undefined })
     })
+
+    test(`QQ detail without ${missing} can use the search title alias to fetch tentative QRC`, () => {
+        checkTentativeDuetQrc({ ...duet, title: '样本', [missing]: undefined }, bilingualDuet)
+    })
+
+    test(`QQ detail without ${missing} or a repeated title alias preserves cached QRC`, () => {
+        let now = 0
+        const s = fixture({ target: { ...target, artists: ['Lyra', 'Vega'] }, preferredSource: 'qq',
+            Date: { now: () => now } })
+        s.resolveCache(null)
+        s.replyRpc('DoSearchForQQMusicLite', qq)
+        s.replyRpc('GetPlayLyricInfo', rpc({ lyric: qrc }))
+        for (const part of ['songmid=m21', 'qqMusicId=m21', 'qqMusicId=21', 'cloudsearch', 'lyrics/search',
+            'man=yes', 'songsearch.kugou.com'])
+            s.reply(part, null, 404)
+        const rows = s.cache.get(s.trackKey).lines
+        assert.equal(rows.length, 2)
+        now = 61000
+        s.refresh()
+        s.resolveCache(null)
+        s.replyRpc('DoSearchForQQMusicLite', qqSearch(bilingualDuet))
+        s.replyRpc('get_song_detail_yqq', rpc({ track_info: { ...duet, title: '样本', [missing]: undefined } }))
+        assert.equal(s.displayLines.length, 2)
+        for (const part of ['cloudsearch', 'lyrics/search', 'man=yes', 'songsearch.kugou.com'])
+            s.reply(part, null, 404)
+        assert.equal(s.request, null)
+        assert.equal(s.selected.confident, false)
+        assert.equal(s.cache.get(s.trackKey).lines, rows)
+        assert.equal(s.cache.get(s.trackKey).selected.marks, 2)
+    })
 }
+
+test('a verified QQ pair can confirm a duet using the matching search title alias', () => {
+    const s = interruptedDuet({ lx: false })
+    s.replyRpc('DoSearchForQQMusicLite', qqSearch(bilingualDuet))
+    s.replyRpc('get_song_detail_yqq', rpc({ track_info: { ...duet, title: '样本' } }))
+    const params = s.replyRpc('GetPlayLyricInfo', rpc({ lyric: qrc }))
+    assert.equal(params.songID, 21)
+    assert.equal(s.selected.complete, true)
+    assert.equal(s.request, null)
+})
+
+test('QQ cannot borrow a search title alias over conflicting detail metadata', () => {
+    for (const ids of [{ mid: undefined }, { id: undefined }, {}]) {
+        for (const changed of [{ title: '另一首歌' }, { title: '样本 (Live)' }, { name: 'Other' },
+            { interval: 130 }, { singer: 'Another' }, { mid: 'm22', id: 22 }]) {
+            const s = interruptedDuet({ lx: false })
+            s.replyRpc('DoSearchForQQMusicLite', qqSearch(bilingualDuet))
+            const detail = { ...duet, title: '样本', ...changed, ...ids }
+            s.replyRpc('get_song_detail_yqq', rpc({ track_info: detail }))
+            assert.match(s.request.url, /cloudsearch/)
+            assert.equal(s.lines.length, 0)
+        }
+    }
+})
 
 test('a contradictory QQ identifier cannot attach a duration conflict to the search pair', () => {
     for (const changed of [{ mid: 'm22' }, { id: 22 }, { mid: undefined, id: undefined }]) {
@@ -1505,9 +1560,9 @@ test('a contradictory QQ identifier cannot attach a duration conflict to the sea
     }
 })
 
-function checkTentativeDuetQrc(changed) {
+function checkTentativeDuetQrc(changed, hit = duet) {
     const s = interruptedDuet({ lx: false })
-    s.replyRpc('DoSearchForQQMusicLite', qqSearch(duet))
+    s.replyRpc('DoSearchForQQMusicLite', qqSearch(hit))
     s.replyRpc('get_song_detail_yqq', rpc({ track_info: { ...duet, singer: 'Lyra', ...changed } }))
     const params = s.replyRpc('GetPlayLyricInfo', rpc({ lyric: qrc }))
     assert.equal(params.songID, 21)
