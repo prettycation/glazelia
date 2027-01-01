@@ -41,7 +41,9 @@ QtObject {
     property var pendingHandler: null
     property var providerFailures: new Map()
     property var selected: null
+    property var fallbacks: []
     property var probed: new Set()
+    property string recordingTrackKey: ""
     property var recordingsById: new Map()
     property var remainingSources: []
     readonly property string neteaseApi: (Environment.value("GLAZELIA_NETEASE_API") || "").trim().replace(/\/+$/, "")
@@ -53,6 +55,7 @@ QtObject {
     // Keep the highlighted line stable until the next cue or a seek. The
     // playback clock never drives Timing.prepare or rebuilds the layout.
     property var heldLines: null
+    property var heldSelection: null
     property real holdStart: 0
     property real holdEnd: 0
     readonly property var displayLines: heldLines || Timing.prepare(lines, romanizationLines, duration)
@@ -61,7 +64,7 @@ QtObject {
         enabled: store.heldLines !== null
         function onPlayheadChanged() {
             if (MediaStore.playhead < store.holdStart || MediaStore.playhead >= store.holdEnd)
-                store.heldLines = null
+                store.releaseHold()
         }
     }
     readonly property var dashboardLines: displayLines.length ? displayLines.map(line => {
@@ -220,9 +223,15 @@ QtObject {
         return unique
     }
 
-    function clearTimedLyrics() {
-        selected = null
+    function releaseHold() {
         heldLines = null
+        heldSelection = null
+    }
+
+    function clearTimedLyrics() {
+        releaseHold()
+        selected = null
+        fallbacks = []
         lines = []
         translationLines = []
         romanizationLines = []
@@ -231,7 +240,12 @@ QtObject {
     function clearLyrics() {
         clearTimedLyrics()
         probed = new Set()
-        recordingsById = new Map()
+        // A duration correction can interrupt the first lookup before
+        // finish() has cached anything. Keep its checks for this track.
+        if (recordingTrackKey !== trackKey) {
+            recordingTrackKey = trackKey
+            recordingsById = cache.get(trackKey)?.recordingsById || new Map()
+        }
         plainLyrics = ""
         plainRecording = null
         pureRecordings = null
@@ -241,12 +255,94 @@ QtObject {
         return !(duration > 0) || (previous > 0 && Math.abs(previous - duration) <= 5)
     }
 
-    function recheck(previous: var): var {
+    function recheck(previous: var, freshGroup = null): var {
         if (!previous || !Selection.inRange(previous, duration))
             return null
-        const trusted = Match.confidence(target, previous.recordings)
-        // A transient duration change can lower confidence and then recover.
-        return trusted === null ? null : Selection.withDuration(previous, duration, previous.initiallyConfident && trusted)
+        const group = recordingsById.get(previous.sourceIds[0])
+        const trusted = Match.confidence(target, group?.recordings || previous.recordings)
+        if (trusted === null)
+            return null
+        // A fresh provider match can confirm cached timing even when the
+        // lyric request fails. Duration changes and AMLL links alone cannot.
+        const initial = previous.initiallyConfident || (trusted && group === freshGroup)
+        const quality = Selection.withDuration(previous, duration, initial && trusted)
+        quality.initiallyConfident = initial
+        return quality
+    }
+
+    function timedResult(): var {
+        return { selected, lines, translation: translationLines, romanization: romanizationLines }
+    }
+
+    function applyResult(result: var) {
+        selected = result.selected
+        lines = result.lines
+        translationLines = result.translation
+        romanizationLines = result.romanization
+        lookupPending = false
+    }
+
+    function preferred(quality: var, current: var): bool {
+        return (quality.confident || !current?.confident) && Selection.prefer(quality, current)
+    }
+
+    function recordingKey(quality: var): var {
+        const id = quality.sourceIds[0]
+        if (id)
+            return recordingsById.get(id) || id
+        return quality.recordings.length ? JSON.stringify(quality.recordings) : "lx"
+    }
+
+    // Keep the best fallback per recording, including late LX hits and
+    // downloads temporarily outranked while the player refines its duration.
+    function independentResults(winner: var, earlier: var): var {
+        const current = recordingKey(winner)
+        const saved = new Map()
+        const onlineLimit = 8
+        for (const result of earlier) {
+            const key = recordingKey(result.selected)
+            if (key === current)
+                continue
+            const previous = saved.get(key)
+            const onlineCount = saved.size - (saved.has("lx") ? 1 : 0)
+            if (!previous && key !== "lx" && onlineCount >= onlineLimit)
+                continue
+            if (!previous || preferred(result.selected, previous.selected))
+                saved.set(key, result)
+        }
+        return Array.from(saved.values())
+    }
+
+    // Re-evaluate candidates against the latest aliases, including the
+    // recording still on screen while an upgrade waits for the next cue.
+    function reconsider(current: var, alternatives: var, freshGroup = null) {
+        if (heldSelection && !recheck(heldSelection))
+            releaseHold()
+        let best = null
+        const remaining = []
+        for (const result of [current].concat(alternatives)) {
+            const quality = recheck(result.selected, freshGroup)
+            if (!quality)
+                continue
+            const checked = { selected: quality, lines: result.lines,
+                translation: result.translation, romanization: result.romanization }
+            if (preferred(quality, best?.selected)) {
+                if (best)
+                    remaining.push(best)
+                best = checked
+            } else {
+                remaining.push(checked)
+            }
+        }
+        if (best) {
+            if (best.lines !== current.lines)
+                releaseHold()
+            fallbacks = independentResults(best.selected, remaining)
+            applyResult(best)
+        } else {
+            clearTimedLyrics()
+            lookupPending = true
+        }
     }
 
     function checkDuration() {
@@ -257,13 +353,11 @@ QtObject {
         }
         if (!selected)
             return
-        const updated = recheck(selected)
-        if (updated && (request || waitingForPlayback)) {
-            // Preserve a usable fallback during an unfinished lookup.
-            selected = updated
-        } else if (!updated || updated.confident !== selected.confident || updated.short !== selected.short) {
+        const previous = selected
+        reconsider(timedResult(), fallbacks)
+        if (!selected || (!request && !waitingForPlayback
+                && (previous.confident !== selected.confident || previous.short !== selected.short)))
             scheduleRefresh()
-        }
     }
 
     function refresh() {
@@ -286,23 +380,15 @@ QtObject {
             lines = []
         }
         const cached = cache.get(trackKey)
-        const restored = cached && cached.duration !== duration ? recheck(cached.selected) : cached?.selected
-        if (cached && sameDuration(cached.duration) && (!cached.selected || restored)
+        if (cached && sameDuration(cached.duration)
                 && (!cached.plainRecording || Match.eligible(target, cached.plainRecording))
                 && (!cached.pureRecordings || Match.confidence(target, cached.pureRecordings))) {
-            lines = cached.lines
+            if (cached.selected)
+                reconsider(cached, cached.fallbacks)
             plainLyrics = cached.plain
             plainRecording = cached.plainRecording
-            translationLines = cached.translation
-            romanizationLines = cached.romanization
-            selected = restored
-            if (restored?.linkedIds.length) {
-                const group = { ids: restored.linkedIds, recordings: restored.recordings }
-                for (const id of group.ids)
-                    recordingsById.set(id, group)
-            }
-            lookupPending = false
-            if (selected?.complete || Date.now() - cached.at < 60000) {
+            lookupPending = !!cached.selected && !selected
+            if (!lookupPending && (selected?.complete || Date.now() - cached.at < 60000)) {
                 pureRecordings = cached.pureRecordings
                 return
             }
@@ -321,18 +407,33 @@ QtObject {
     function offer(track: var, confident = true, recordings = []): bool {
         if (!track?.lines?.length)
             return false
-        const sourceIds = track.sourceIds || []
-        const sameRecording = sourceIds.some(id => selected?.linkedIds.includes(id))
-        // Preserve the original match through a timing upgrade, even if the
-        // player briefly changed its duration while the request was pending.
-        const initial = sameRecording ? selected.initiallyConfident : confident
         // A response can arrive after SMTC has refined the track duration.
         const trusted = Match.confidence(target, recordings)
-        if (trusted === null || (!(initial && trusted) && selected?.confident))
+        if (trusted === null)
             return false
+        const sourceIds = track.sourceIds || []
+        const aliases = recordingsById.get(sourceIds[0])?.ids || sourceIds
+        const matches = result => result.selected?.sourceIds.some(id => aliases.includes(id))
+        const current = timedResult()
+        const prior = matches(current) ? current : fallbacks.find(matches)
+        const initial = prior ? prior.selected.initiallyConfident : confident
         const quality = Selection.quality(track.lines, duration, initial && trusted)
-        if (!Selection.inRange(quality, duration) || !Selection.prefer(quality, selected))
+        if (!Selection.inRange(quality, duration))
             return false
+        // Only native IDs establish the provenance of auxiliary tracks.
+        // An AMLL upload can link other providers to the same recording.
+        const sharedSource = sourceIds.some(id => prior?.selected.auxiliaryIds.includes(id))
+        quality.sourceIds = sourceIds
+        quality.auxiliaryIds = track.amll && sharedSource ? prior.selected.auxiliaryIds : sourceIds
+        quality.initiallyConfident = initial
+        quality.recordings = recordings.map(Match.recording)
+        const result = { selected: quality, lines: track.lines,
+            translation: track.translation?.length ? track.translation : sharedSource ? prior.translation : [],
+            romanization: track.romanization?.length ? track.romanization : sharedSource ? prior.romanization : [] }
+        if (!preferred(quality, selected)) {
+            fallbacks = independentResults(selected, fallbacks.concat([result]))
+            return !!(prior === current && selected.complete)
+        }
         if (lines.length) {
             const now = MediaStore.playhead
             const active = displayLines.filter(line => line.at <= now).pop()
@@ -342,25 +443,17 @@ QtObject {
                 holdStart = now
                 holdEnd = Math.min(next?.at ?? Infinity, previousNext?.at ?? Infinity,
                     heldLines ? holdEnd : Infinity, duration > 0 ? duration : Infinity)
-                if (Number.isFinite(holdEnd) && holdEnd > now)
+                if (Number.isFinite(holdEnd) && holdEnd > now && !heldLines) {
+                    heldSelection = selected
                     heldLines = displayLines
+                }
             }
         }
-        // Carry auxiliary tracks across a timing upgrade only for a shared platform ID.
-        quality.sourceIds = sourceIds
-        quality.linkedIds = recordingsById.get(sourceIds[0])?.ids || sourceIds
-        quality.initiallyConfident = sourceIds.length ? initial : quality.confident
-        quality.recordings = recordings.map(Match.recording)
-        const sharedSource = sourceIds.some(id => selected?.sourceIds.includes(id))
-        selected = quality
-        lines = track.lines
-        if (track.translation?.length || !sharedSource)
-            translationLines = track.translation || []
-        if (track.romanization?.length || !sharedSource)
-            romanizationLines = track.romanization || []
+        if (selected)
+            fallbacks = independentResults(quality, [current].concat(fallbacks))
+        applyResult(result)
         plainLyrics = ""
         plainRecording = null
-        lookupPending = false
         return quality.complete
     }
 
@@ -369,8 +462,8 @@ QtObject {
         if (enabled && trackKey) {
             if (cache.size >= 48 && !cache.has(trackKey))
                 cache.delete(cache.keys().next().value)
-            cache.set(trackKey, { lines, plain: plainLyrics, plainRecording, pureRecordings, at: Date.now(), duration, selected,
-                translation: translationLines, romanization: romanizationLines })
+            cache.set(trackKey, Object.assign(timedResult(), { plain: plainLyrics, plainRecording, pureRecordings,
+                at: Date.now(), duration, fallbacks, recordingsById }))
         }
     }
 
@@ -581,30 +674,25 @@ QtObject {
         if (!song && previous && keys.every(key => recordingsById.get(key) === previous))
             return previous.recordings
         const aliases = new Set(keys)
-        const linked = new Set(song ? [song] : [])
+        // Retries often return the same metadata in new objects. Keep the
+        // latest object so QQ can enrich a sparse search hit in place.
+        const linked = new Map()
+        const remember = record => linked.set(JSON.stringify(Match.recording(record)), record)
         for (const key of keys) {
             const known = recordingsById.get(key)
             if (known) {
                 known.ids.forEach(id => aliases.add(id))
-                known.recordings.forEach(record => linked.add(record))
+                known.recordings.forEach(remember)
             }
         }
-        const group = { ids: Array.from(aliases), recordings: Array.from(linked) }
+        if (song)
+            remember(song)
+        const group = { ids: Array.from(aliases), recordings: Array.from(linked.values()) }
         for (const id of group.ids)
             recordingsById.set(id, group)
-        if (selected?.sourceIds.some(id => aliases.has(id))) {
-            const updated = recheck(Object.assign({}, selected, {
-                linkedIds: group.ids, recordings: group.recordings.map(Match.recording)
-            }))
-            if (updated)
-                selected = updated
-            else {
-                clearTimedLyrics()
-                lookupPending = true
-            }
-            // An interrupted retry must not resurrect the previous evidence.
-            cache.delete(trackKey)
-        }
+        const affected = result => result?.sourceIds.some(id => aliases.has(id))
+        if (affected(selected) || affected(heldSelection) || fallbacks.some(result => affected(result.selected)))
+            reconsider(timedResult(), fallbacks, song ? group : null)
         return group.recordings
     }
 
@@ -675,7 +763,7 @@ QtObject {
                         store.finish()
                     } else
                         next()
-                } else if (store.offer(result, confident, recordings)) {
+                } else if (store.offer(result, confident, recordings) || store.selected?.complete) {
                     store.finish()
                 } else if (urls.length || (!store.lines.length && !url.includes("/lyric?"))) {
                     attempt()
@@ -700,7 +788,7 @@ QtObject {
             const ttml = data?.status === 200 ? data.data?.lyrics : ""
             const found = typeof ttml === "string" ? store.sortedLines(Ttml.parseTtml(ttml)) : []
             if (Ttml.fits(found, store.duration, searched, store.lines)
-                    && store.offer({ lines: found, sourceIds: [key] }, confident, recordings))
+                    && store.offer({ lines: found, sourceIds: [key], amll: true }, confident, recordings))
                 store.finish()
             else
                 next()
@@ -948,7 +1036,7 @@ QtObject {
             const ranked = Match.rank(store.target, songs)
             for (const result of ranked) {
                 const found = store.parseLrc(store.lyricText(result.synced))
-                store.offer({ lines: found }, true, [result])
+                store.offer({ lines: found }, Match.confident(store.target, result), [result])
                 if (store.lines.length) {
                     store.finish()
                     return
@@ -979,12 +1067,13 @@ QtObject {
                 store.finish()
                 return
             }
+            const confident = Match.confident(store.target, match)
             store.readJson("kuwo", "https://m.kuwo.cn/newh5/singles/songinfoandlrc?musicId=" + match.id, lyric => {
                 const found = Match.list(lyric?.data?.lrclist).filter(Boolean).map(line => ({
                     at: Number(line.time), words: store.unescapeText(String(line.lineLyric || "")).trim(),
                     timedUnits: [], characterUnits: []
                 })).filter(line => Number.isFinite(line.at))
-                store.offer({ lines: store.sortedLines(found) }, true, [match])
+                store.offer({ lines: store.sortedLines(found) }, confident, [match])
                 store.finish()
             })
         })
@@ -999,7 +1088,7 @@ QtObject {
                 translation: parseLrc(lyricText(candidate?.translation)) })
         }
         if (!hadLines)
-            heldLines = null
+            releaseHold()
         if (selected?.complete) {
             finish()
         } else if (!lines.length && retryLocalCache) {

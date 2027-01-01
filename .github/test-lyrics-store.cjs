@@ -52,6 +52,8 @@ const krc = '[language:' + Qt.btoa(JSON.stringify({ content: [
 const ttml = { status: 200, data: { lyrics: '<tt><body><p begin="1s" end="2s">'
     + '<span begin="1s" end="1.4s">甲</span><span begin="1.4s" end="2s">乙</span></p>'
     + '<p begin="80s"><span begin="80s" end="80.3s">丙</span><span begin="80.3s" end="81s">丁</span></p></body></tt>' } }
+const partialTtml = { status: 200, data: { lyrics:
+    ttml.data.lyrics.replace(/<p begin="80s">.*?<\/p>/, '<p begin="80s">丙丁</p>') } }
 
 function fixture(options = {}) {
     const calls = []
@@ -72,7 +74,7 @@ function fixture(options = {}) {
         MediaStore: { playhead: 0 }, FileStore: { exists: () => false },
         localCache: {}, lookup: timer, timeout: { ...timer }, calls, providerFailures: new Map(),
         target, artist: 'Lyra', duration: 100, leadArtist: 'Lyra', query: 'Sample%20Lyra',
-        track: 'Lyra - Sample', trackKey: 'key', cache: new Map(), lyricsDirectory: '.',
+        track: 'Lyra - Sample', trackKey: 'key', recordingTrackKey: '', cache: new Map(), lyricsDirectory: '.',
         enabled: true, fetchOnline: true, readLxCache: false, playing: true,
         preferredSource: 'netease', remainingSources: [],
         neteaseApi: '', request: null, lookupPending: true, retryLocalCache: false, ...options
@@ -236,11 +238,105 @@ function checkAmllRetry(linked) {
     s.duration = 104
     s.refresh()
     assert.equal(s.lines.length, 0)
-    assert.ok(s.request)
+    s.reply('lyrics/search', { data: { items: [{ ...upload, ncmMusicIds: [10] }] } })
+    if (s.request?.url.includes('lyrics/get'))
+        s.reply('ncmMusicId=10', ttml)
+    assert.equal(s.lines.length, 0)
 }
 
 test('an AMLL retry after a native cache hit keeps the recording check', () => checkAmllRetry(false))
 test('an AMLL retry after a cache hit under another ID keeps the recording check', () => checkAmllRetry(true))
+
+test('a duration change before the first lookup finishes keeps rejected IDs out of AMLL', () => {
+    for (const duration of [104, 108]) {
+        const s = fixture()
+        s.scheduleRefresh = () => s.refresh()
+        s.lookup.restart = () => s.startOnline()
+        s.refresh()
+        s.reply('cloudsearch', search(ncm(10, 97000)))
+        s.reply('v1?id=10', { lrc: { lyric: line } })
+        const previous = s.request
+        s.duration = duration
+        s.checkDuration()
+        assert.equal(previous.aborted, true)
+        s.reply('cloudsearch', null, 429)
+        s.reply('musicu.fcg', null, 429)
+        s.reply('lyrics/search', { data: { items: [{ ...upload, ncmMusicIds: [10] }] } })
+        if (s.request?.url.includes('lyrics/get'))
+            s.reply('ncmMusicId=10', ttml)
+        assert.equal(s.lines.length, 0)
+    }
+})
+
+test('a cached NetEase fallback also remembers the rejected QQ recording during cooldown', () => {
+    let now = 0
+    const s = fixture({ Date: { now: () => now } })
+    s.lookup.restart = () => s.startOnline()
+    s.refresh()
+    s.reply('cloudsearch', search(ncm(10)))
+    s.reply('v1?id=10', { lrc: { lyric: line } })
+    s.reply('ncmMusicId=10', null)
+    s.replyRpc('DoSearchForQQMusicLite', qqSearch({ ...qqSong, interval: 130 }))
+    s.reply('smartbox', null, 429)
+    s.reply('lyrics/search', null)
+    s.reply('man=yes', null, 429)
+    const rows = s.lines
+    // Returning to this track must restore the rejected QQ group from
+    // the cache as well as the NetEase group that supplied the lyrics.
+    s.trackKey = 'other'
+    s.clearLyrics()
+    s.trackKey = 'key'
+    now = 61000
+    s.refresh()
+    s.reply('cloudsearch', null)
+    s.reply('lyrics/search', { data: { items: [{ ...upload, qqMusicIds: ['m21'] }] } })
+    if (s.request?.url.includes('lyrics/get'))
+        s.reply('qqMusicId=m21', ttml)
+    assert.equal(s.lines, rows)
+})
+
+function retryTentativeNetease(cached) {
+    let now = 0
+    const s = fixture({ Date: { now: () => now } })
+    s.lookup.restart = () => s.startOnline()
+    s.refresh()
+    s.reply('cloudsearch', search(ncm(10, 104000)))
+    s.reply('v1?id=10', cached)
+    s.reply('ncmMusicId=10', null)
+    s.replyRpc('DoSearchForQQMusicLite', null)
+    s.reply('smartbox', null)
+    s.reply('lyrics/search', null)
+    s.reply('man=yes', null, 429)
+    now = 61000
+    s.duration = 104
+    s.refresh()
+    assert.equal(s.selected.confident, false)
+    s.reply('cloudsearch', search(ncm(10, 104000)))
+    return s
+}
+
+test('a fresh exact NetEase match can complete a previously tentative cache hit', () => {
+    const s = retryTentativeNetease({ lrc: { lyric: line } })
+    s.reply('v1?id=10', { yrc: { lyric: yrc } })
+    assert.equal(s.selected.complete, true)
+    assert.equal(s.request, null)
+})
+
+test('a fresh match confirms cached YRC even when the provider now returns only LRC', () => {
+    const s = retryTentativeNetease({ yrc: { lyric: yrc } })
+    s.reply('v1?id=10', { lrc: { lyric: line } })
+    assert.equal(s.selected.complete, true)
+    assert.equal(s.selected.marks, 2)
+    assert.equal(s.request, null)
+})
+
+test('a fresh recording match still validates cached YRC if the lyric request fails', () => {
+    const s = retryTentativeNetease({ yrc: { lyric: yrc } })
+    s.reply('v1?id=10', null, 503)
+    assert.equal(s.selected.complete, true)
+    assert.equal(s.selected.marks, 2)
+    assert.equal(s.request, null)
+})
 
 test('a temporary duration correction does not permanently demote a trusted fallback', () => {
     const s = fixture({ lookupDuration: 100 })
@@ -290,6 +386,64 @@ function checkTimingRecovery(upgrade) {
 
 test('a same-ID timing upgrade during a temporary duration change can regain trust', () => checkTimingRecovery(true))
 test('a first YRC response during a temporary duration change can regain trust', () => checkTimingRecovery(false))
+
+test('a KRC downloaded during a temporary duration change survives a later QQ line result', () => {
+    const s = fixture({ preferredSource: 'kugou', lookupDuration: 100 })
+    s.startOnline()
+    s.reply('man=yes', index({ ...hit, duration: 97000 }))
+    s.duration = 101
+    s.checkDuration()
+    s.reply('fmt=krc', download(krc))
+    assert.equal(s.selected.confident, false)
+    s.duration = 100
+    s.checkDuration()
+    s.reply('songsearch.kugou.com', null)
+    s.replyRpc('DoSearchForQQMusicLite', qq)
+    s.replyRpc('GetPlayLyricInfo', null)
+    s.reply('songmid=m21', { lyric: line })
+    s.reply('qqMusicId=m21', null)
+    s.reply('qqMusicId=21', null)
+    s.reply('cloudsearch', null)
+    s.reply('lyrics/search', null)
+    checkNativeTrack(s)
+})
+
+test('an LX fallback stays visible until a pending KRC regains its original confidence', () => {
+    const s = fixture({ preferredSource: 'kugou', lookupDuration: 100 })
+    s.resolveCache({ lyric: line })
+    const lx = s.lines
+    s.reply('man=yes', index({ ...hit, duration: 97000 }))
+    s.duration = 101
+    s.checkDuration()
+    s.reply('fmt=krc', download(krc))
+    assert.equal(s.lines, lx)
+    s.duration = 100
+    s.checkDuration()
+    assert.equal(s.selected.complete, true)
+    assert.equal(s.translationLines[0].words, '一二')
+    assert.equal(s.romanizationLines[0].words, 'jia yi')
+})
+
+test('duration recovery after lookup restores the better recording over LX', () => {
+    const s = fixture({ lookupDuration: 100 })
+    s.resolveCache({ lyric: line })
+    s.reply('cloudsearch', search(ncm(10, 97000)))
+    s.reply('v1?id=10', { yrc: { lyric: yrc.split('\n')[0] + '\n[80000,550](80000,550,0)丙丁' } })
+    assert.equal(s.selected.coverage, .5)
+    s.duration = 101
+    s.checkDuration()
+    assert.equal(s.selected.marks, 0)
+    s.reply('ncmMusicId=10', null)
+    s.reply('musicu.fcg', null, 429)
+    s.reply('lyrics/search', null)
+    s.reply('man=yes', null, 429)
+    assert.equal(s.request, null)
+    s.duration = 100
+    s.checkDuration()
+    assert.equal(s.selected.coverage, .5)
+    s.refresh()
+    assert.equal(s.selected.coverage, .5)
+})
 
 test('a small duration update rechecks LX coverage without interrupting a valid lookup', () => {
     const s = fixture()
@@ -902,6 +1056,91 @@ test('QQ metadata revalidates already displayed AMLL lines before fallback selec
     }
 })
 
+test('a rejected or tentative AMLL upgrade restores the independent LX tracks', () => {
+    for (const interval of [130, 104]) {
+        const s = fixture({ preferredSource: 'amll' })
+        s.resolveCache({ lyric: line, translation: '[00:01]一二', romanization: '[00:01]jia yi' })
+        const rows = s.lines
+        s.reply('lyrics/search', { data: { items: [{ ...upload, qqMusicIds: ['m21'] }] } })
+        s.reply('qqMusicId=m21', partialTtml)
+        assert.equal(s.selected.coverage, .5)
+        s.replyRpc('DoSearchForQQMusicLite', qqSearch({ ...qqSong, interval }))
+        assert.equal(s.lines, rows)
+        assert.equal(s.selected.confident, true)
+        assert.equal(s.translationLines[0].words, '一二')
+        assert.equal(s.romanizationLines[0].words, 'jia yi')
+        s.reply('smartbox', null)
+        s.reply('cloudsearch', null)
+        s.reply('man=yes', null, 429)
+        s.refresh()
+        assert.equal(s.lines, rows)
+        assert.equal(s.translationLines[0].words, '一二')
+        assert.equal(s.romanizationLines[0].words, 'jia yi')
+    }
+})
+
+test('a newly available LX fallback survives rejection of the previous cached winner', () => {
+    let now = 0
+    const s = fixture({ Date: { now: () => now }, preferredSource: 'amll', readLxCache: true })
+    s.startOnline()
+    s.reply('lyrics/search', { data: { items: [{ ...upload, qqMusicIds: ['m21'] }] } })
+    s.reply('qqMusicId=m21', partialTtml)
+    s.replyRpc('DoSearchForQQMusicLite', null)
+    s.reply('smartbox', null)
+    s.reply('cloudsearch', null)
+    s.reply('man=yes', null, 429)
+    now = 61000
+    s.refresh()
+    s.resolveCache({ candidates: [{ lyric: '[00:01]甲乙' },
+        { lyric: line, translation: '[00:01]一二', romanization: '[00:01]jia yi' }] })
+    assert.equal(s.selected.coverage, .5)
+    s.reply('lyrics/search', null)
+    s.replyRpc('DoSearchForQQMusicLite', qqSearch({ ...qqSong, interval: 130 }))
+    assert.equal(s.lines.length, 2)
+    assert.equal(s.translationLines[0].words, '一二')
+    assert.equal(s.romanizationLines[0].words, 'jia yi')
+})
+
+test('rejecting the held recording immediately reveals the valid QQ upgrade', () => {
+    const finer = { lyric: '[00:01]<0,200>甲<200,200>乙<400,300>丙\n[01:20]丙丁' }
+    for (const legacy of [null, finer]) {
+        const s = fixture({ preferredSource: 'amll', MediaStore: { playhead: 5 } })
+        s.startOnline()
+        s.reply('lyrics/search', { data: { items: [{ ...upload, ncmMusicIds: [10] }] } })
+        s.reply('ncmMusicId=10', { status: 200, data: { lyrics:
+            '<tt><body><p begin="1s">旧词</p><p begin="80s">丙丁</p></body></tt>' } })
+        s.replyRpc('DoSearchForQQMusicLite', qq)
+        s.replyRpc('GetPlayLyricInfo', rpc({ lyric: words.split('\n')[0] + '\n[01:20]丙丁' }))
+        s.reply('songmid=m21', legacy)
+        s.reply('qqMusicId=m21', null)
+        s.reply('qqMusicId=21', null)
+        const expected = legacy ? '甲乙丙' : '甲乙'
+        assert.equal(s.lines[0].words, expected)
+        assert.equal(s.displayLines[0].words, '旧词')
+        s.reply('cloudsearch', search(ncm(10, 130000)))
+        assert.equal(s.displayLines[0].words, expected)
+        assert.equal(s.displayLines[0].estimated, false)
+    }
+})
+
+test('a duration correction can reject held lyrics after the new recording has completed', () => {
+    const s = fixture({ preferredSource: 'qq', MediaStore: { playhead: 5 }, lookupDuration: 100 })
+    s.startOnline()
+    s.replyRpc('DoSearchForQQMusicLite', qqSearch({ ...qqSong, interval: 97 }))
+    s.replyRpc('GetPlayLyricInfo', rpc({ lyric: line.replace('甲乙', '旧词') }))
+    s.reply('songmid=m21', null)
+    s.reply('qqMusicId=m21', null)
+    s.reply('qqMusicId=21', null)
+    s.reply('cloudsearch', search(ncm(10)))
+    s.reply('v1?id=10', { yrc: { lyric: yrc } })
+    assert.equal(s.request, null)
+    assert.equal(s.displayLines[0].words, '旧词')
+    s.duration = 103
+    s.checkDuration()
+    assert.equal(s.displayLines[0].words, '甲乙')
+    assert.equal(s.selected.complete, true)
+})
+
 test('QQ recordings filtered out during search still constrain AMLL uploads', () => {
     const s = fixture({ remainingSources: ['amll'] })
     s.offer({ lines: s.parseLrc(line) })
@@ -911,6 +1150,7 @@ test('QQ recordings filtered out during search still constrain AMLL uploads', ()
     s.reply('lyrics/search', { data: { items: [{ ...upload, qqMusicIds: ['m21'] }] } })
     assert.match(s.request.url, /lyrics\/search/)
     s.cancel()
+    s.trackKey = 'next'
     s.clearLyrics()
     s.searchAmll(Match.amllQueries(target))
     s.reply('lyrics/search', { data: { items: [{ ...upload, qqMusicIds: ['m21'] }] } })
@@ -1166,6 +1406,30 @@ test('AMLL retains translation and romanization only for the same recording ID',
         }
         s.reply(same ? 'ncmMusicId=10' : 'ncmMusicId=11', ttml)
         assert.equal(s.selected.complete, true)
+        assert.equal(s.translationLines[0]?.words, same ? '一二' : undefined)
+        assert.equal(s.romanizationLines[0]?.words, same ? 'jia yi' : undefined)
+    }
+})
+
+test('consecutive AMLL upgrades keep QQ auxiliaries only for the original ID pair', () => {
+    for (const same of [true, false]) {
+        const s = fixture({ preferredSource: 'qq' })
+        s.startOnline()
+        s.replyRpc('DoSearchForQQMusicLite', qq)
+        s.replyRpc('GetPlayLyricInfo', rpc({ lyric: line, trans: '[00:01]一二', roma: '[00:01]jia yi' }))
+        s.reply('songmid=m21', null)
+        s.reply('qqMusicId=m21', partialTtml)
+        assert.equal(s.selected.coverage, .5)
+        if (!same) {
+            s.reply('qqMusicId=21', null)
+            s.reply('cloudsearch', null)
+            s.reply('lyrics/search', { data: { items: [{ ...upload, qqMusicIds: [22] }] } })
+        }
+        s.reply(same ? 'qqMusicId=21' : 'qqMusicId=22', ttml)
+        assert.equal(s.selected.complete, true)
+        assert.equal(s.translationLines[0]?.words, same ? '一二' : undefined)
+        assert.equal(s.romanizationLines[0]?.words, same ? 'jia yi' : undefined)
+        s.refresh()
         assert.equal(s.translationLines[0]?.words, same ? '一二' : undefined)
         assert.equal(s.romanizationLines[0]?.words, same ? 'jia yi' : undefined)
     }
