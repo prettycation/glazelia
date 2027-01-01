@@ -997,7 +997,7 @@ QtObject {
             const detail = QQ.normalize(info, {
                 title: song.title, album: song.album, duration: song.duration
             })
-            if (verifyCredits && (detail?.mid !== song.mid || detail.id !== song.id || !detail.artists.length)) {
+            if (verifyCredits && (detail?.mid !== song.mid || detail.id !== song.id)) {
                 // Check even an ID-less reply for conflicting metadata. Use
                 // search defaults only to assess the original tentative lyric.
                 const partial = QQ.normalize(detail ? info : Object.assign({}, info, { mid: song.mid }), song)
@@ -1021,10 +1021,13 @@ QtObject {
                     next()
                     return
                 }
-                // A tentative detail constrains the mid without authorizing
-                // a new numeric lookup. Its ID still constrains AMLL search.
-                song = confident ? detail : Object.assign({}, detail, { id: "" })
-                if (confident && detail.id) {
+                // A tentative detail can keep the original search ID pair
+                // for QRC, but cannot grant a new numeric lookup to a mid.
+                if (confident)
+                    song = detail
+                else if (!verifyCredits)
+                    song = Object.assign({}, detail, { id: "" })
+                if (song.id && (confident || !store.lines.length)) {
                     nativeLyrics()
                     return
                 }

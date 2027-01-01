@@ -1454,6 +1454,57 @@ test('without LX a conflicting QQ detail still rules out the duet lookup', () =>
     }
 })
 
+for (const id of ['m21', 21]) {
+    test(`QQ detail without singers still blocks a conflicting recording via AMLL ID ${id}`, () => {
+        const s = interruptedDuet({ lx: false })
+        s.replyRpc('DoSearchForQQMusicLite', qqSearch(duet))
+        s.replyRpc('get_song_detail_yqq', rpc({ track_info: { ...duet, singer: undefined, interval: 130 } }))
+        s.reply('cloudsearch', null)
+        const item = { musicNames: ['Sample'], artistNames: ['Lyra', 'Vega'], qqMusicIds: [id] }
+        s.reply('lyrics/search', { data: { items: [item] } })
+        if (s.request?.url.includes('lyrics/get'))
+            s.reply('lyrics/get', ttml)
+        else
+            s.reply('lyrics/search', null)
+        for (const part of ['man=yes', 'songsearch.kugou.com'])
+            s.reply(part, null, 404)
+        if (!s.lines.length) {
+            s.reply('lrclib.net', null, 404)
+            s.reply('search.kuwo.cn', null, 404)
+        }
+        assert.equal(s.request, null)
+        assert.equal(s.displayLines.length, 0)
+        assert.equal(s.cache.get(s.trackKey).lines.length, 0)
+        assert.equal(s.calls.some(call => call.url.includes('lyrics/get')), false)
+    })
+}
+
+test('a QQ detail naming only the lead singer keeps the original duet QRC as a fallback', () => {
+    const s = interruptedDuet({ lx: false })
+    s.replyRpc('DoSearchForQQMusicLite', qqSearch(duet))
+    s.replyRpc('get_song_detail_yqq', rpc({ track_info: { ...duet, singer: 'Lyra' } }))
+    const params = s.replyRpc('GetPlayLyricInfo', rpc({ lyric: qrc }))
+    assert.equal(params.songID, 21)
+    assert.equal(Qt.atob(params.singerName), 'Lyra, Vega')
+    s.reply('songmid=m21', { lyric: line })
+    for (const part of ['qqMusicId=m21', 'qqMusicId=21', 'cloudsearch', 'lyrics/search', 'man=yes', 'songsearch.kugou.com'])
+        s.reply(part, null, 404)
+    assert.equal(s.request, null)
+    assert.equal(s.selected.confident, false)
+    assert.equal(s.selected.complete, false)
+    assert.equal(s.selected.marks, 2)
+    assert.equal(s.cache.get(s.trackKey).selected.marks, 2)
+})
+
+test('a tentative QQ detail cannot add a numeric lyric lookup to a mid-only duet hit', () => {
+    const s = interruptedDuet({ lx: false })
+    s.replyRpc('DoSearchForQQMusicLite', qqSearch({ ...duet, id: undefined }))
+    s.replyRpc('get_song_detail_yqq', rpc({ track_info: { ...duet, singer: 'Lyra' } }))
+    s.reply('songmid=m21', { lyric: line })
+    assert.equal(s.selected.confident, false)
+    assert.deepEqual(Array.from(s.selected.sourceIds), ['qqMusicId:m21'])
+})
+
 test('both QQ IDs and explicit verified credits must match before filling a sparse hit', () => {
     for (const changed of [{ mid: 'm22' }, { id: 22 }, { id: undefined }, { singer: undefined },
         { singer: ['Lyra'] }, { singer: ['Lyra', 'Nova'] }, { interval: 104 }]) {
