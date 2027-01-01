@@ -16,10 +16,19 @@ const rpc = data => ({ code: 0, request: { code: 0, data } })
 function providers(compressed) {
     const titles = ['Yrc', 'Recovery', 'Late', 'Old', 'Fresh']
     let recoveryRequests = 0
+    let lastFormat
     let hold
     const pending = new Promise(resolve => { hold = resolve })
 
     return async (req, body, res) => {
+        // The three fixtures share text and timings. Check the actual download
+        // so a fallback cannot silently stand in for the provider under test.
+        if (req.url === '/reset') {
+            lastFormat = undefined
+            return {}
+        }
+        if (req.url === '/format')
+            return { format: lastFormat }
         // The test waits for the old lyric request, then releases it after the new track loads.
         if (req.url === '/pending') {
             await pending
@@ -40,6 +49,7 @@ function providers(compressed) {
             }
             assert.equal(method, 'GetPlayLyricInfo')
             assert.equal(param.songID, 21)
+            lastFormat = 'qrc'
             return rpc({ lyric: compressed ? fixture('lyrics.qrc.hex') : qrc })
         }
         case 'krcs.kugou.com/search':
@@ -49,6 +59,7 @@ function providers(compressed) {
         case 'lyrics.kugou.com/download':
             assert.equal(searchParams.get('id'), '31')
             assert.equal(searchParams.get('fmt'), 'krc')
+            lastFormat = 'krc'
             return { status: 200, error_code: 0, contenttype: 1,
                 content: compressed ? fixture('lyrics.krc.base64') : Buffer.from(krc).toString('base64') }
         case 'music.163.com/api/cloudsearch/pc': {
@@ -69,6 +80,7 @@ function providers(compressed) {
             }
             if (title === 'Late')
                 return { lrc: { lyric: '[00:01]逐行\n[01:20]歌词' } }
+            lastFormat = 'yrc'
             return { yrc: { lyric: yrc } }
         }
         default:

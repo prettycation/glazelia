@@ -26,4 +26,4 @@ With Qt 6 Quick Test and its QML modules available, run the suite below. You can
 node .github/lyrics-libraries/qt/loopback.cjs /path/to/qmltestrunner
 ```
 
-The suite copies the current store and bundled libraries to a temporary directory and redirects requests to a local HTTP server. It checks both views' word timing with synthetic QRC, KRC and YRC responses, including a track change, a temporary duration correction while paused and a late line-only result. It does not need a player, a lyrics cache or live provider access.
+The suite copies the current store and bundled libraries to a temporary directory and redirects requests to a local HTTP server. Each QRC, KRC and YRC test checks the download endpoint and both views' word timing, so a fallback with identical text and timestamps cannot pass in place of the expected provider. The suite also covers a track change, a temporary duration correction while paused and a late line-only result. It does not need a player, a lyrics cache or live provider access.

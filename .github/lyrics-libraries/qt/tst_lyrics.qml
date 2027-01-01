@@ -12,6 +12,7 @@ TestCase {
     }
 
     function begin(title, provider) {
+        gate("reset")
         store.readLxCache = false
         store.preferredSource = provider
         player(title)
@@ -48,16 +49,19 @@ TestCase {
     function test_qrc() {
         begin("Qrc", "qq")
         checkTiming()
+        compare(gate("format").format, "qrc")
     }
 
     function test_krc() {
         begin("Krc", "kugou")
         checkTiming()
+        compare(gate("format").format, "krc")
     }
 
     function test_yrc() {
         begin("Yrc", "netease")
         checkTiming()
+        compare(gate("format").format, "yrc")
     }
 
     function test_durationRecovery() {
@@ -85,6 +89,7 @@ TestCase {
         req.send()
         tryVerify(() => req.readyState === XMLHttpRequest.DONE, 5000)
         compare(req.status, 200)
+        return JSON.parse(req.responseText)
     }
 
     function test_staleReply() {
