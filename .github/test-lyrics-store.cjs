@@ -74,7 +74,7 @@ function fixture(options = {}) {
         MediaStore: { playhead: 0 }, FileStore: { exists: () => false },
         localCache: {}, lookup: timer, timeout: { ...timer }, calls, providerFailures: new Map(),
         target, artist: 'Lyra', duration: 100, leadArtist: 'Lyra', query: 'Sample%20Lyra',
-        track: 'Lyra - Sample', trackKey: 'key', recordingTrackKey: '', cache: new Map(), lyricsDirectory: '.',
+        track: 'Lyra - Sample', trackKey: 'key', cache: new Map(), lyricsDirectory: '.',
         enabled: true, fetchOnline: true, readLxCache: false, playing: true,
         preferredSource: 'netease', remainingSources: [],
         neteaseApi: '', request: null, lookupPending: true, retryLocalCache: false, ...options
@@ -268,6 +268,53 @@ test('a duration change before the first lookup finishes keeps rejected IDs out 
     }
 })
 
+test('switching tracks during a first lookup retains rejected QQ aliases without caching a miss', () => {
+    const s = fixture({ preferredSource: 'qq' })
+    s.lookup.restart = () => s.startOnline()
+    s.refresh()
+    s.replyRpc('DoSearchForQQMusicLite', qqSearch({ ...qqSong, interval: 130 }))
+    s.reply('smartbox', null, 429)
+    const pending = s.request
+    assert.match(pending.url, /cloudsearch/)
+    s.trackKey = 'other'
+    s.refresh()
+    assert.equal(pending.aborted, true)
+    assert.equal(s.cache.get('key')?.at, undefined)
+    assert.equal(s.recordingsById.size, 0)
+    s.trackKey = 'key'
+    s.refresh()
+    assert.equal(s.coolingDown('qq'), true)
+    s.reply('cloudsearch', null)
+    for (const id of ['m21', '21']) {
+        s.reply('lyrics/search', { data: { items: [{ ...upload, qqMusicIds: [id] }] } })
+        if (s.request?.url.includes('lyrics/get'))
+            s.reply('qqMusicId=' + id, ttml)
+        assert.equal(s.selected, null)
+    }
+    s.reply('man=yes', null, 429)
+    s.reply('lrclib.net', [{ trackName: 'Sample', artistName: 'Lyra', duration: 100, syncedLyrics: line }])
+    assert.equal(s.request, null)
+    s.refresh()
+    assert.equal(s.selected.marks, 0)
+    assert.equal(s.calls.some(call => call.url.includes('lyrics/get')), false)
+})
+
+test('interrupted lookups share the track limit and forget their IDs when settings clear the cache', () => {
+    const s = fixture()
+    for (let i = 0; i < 49; i++) {
+        s.trackKey = 'track' + i
+        s.refresh()
+        s.qqCandidates(qqSearch({ ...qqSong, interval: 130 }))
+    }
+    assert.equal(s.cache.size, 48)
+    assert.equal(s.cache.has('track0'), false)
+    assert.equal(s.cache.get('track1').recordingsById.get('qqMusicId:21').recordings[0].duration, 130)
+    s.cache.clear()
+    s.refresh()
+    assert.equal(s.recordingsById.size, 0)
+    assert.equal(s.cache.size, 0)
+})
+
 test('a cached NetEase fallback also remembers the rejected QQ recording during cooldown', () => {
     let now = 0
     const s = fixture({ Date: { now: () => now } })
@@ -330,13 +377,58 @@ test('a fresh match confirms cached YRC even when the provider now returns only 
     assert.equal(s.request, null)
 })
 
-test('a fresh recording match still validates cached YRC if the lyric request fails', () => {
-    const s = retryTentativeNetease({ yrc: { lyric: yrc } })
-    s.reply('v1?id=10', null, 503)
+function retryTentativeQQ(retrySong = qqSong) {
+    let now = 0
+    const song = qqSearch({ ...qqSong, interval: 104 })
+    const s = fixture({ preferredSource: 'qq', Date: { now: () => now } })
+    s.lookup.restart = () => s.startOnline()
+    s.refresh()
+    s.replyRpc('DoSearchForQQMusicLite', song)
+    s.replyRpc('GetPlayLyricInfo', rpc({ lyric: qrc }))
+    s.reply('songmid=m21', null)
+    s.reply('qqMusicId=m21', null)
+    s.reply('qqMusicId=21', null)
+    s.reply('cloudsearch', null)
+    s.reply('lyrics/search', null)
+    s.reply('man=yes', null, 429)
+    now = 61000
+    s.duration = 104
+    s.refresh()
+    assert.equal(s.selected.confident, false)
+    s.replyRpc('DoSearchForQQMusicLite', qqSearch({ ...retrySong, interval: 104 }))
+    return s
+}
+
+test('a failed QQ detail request stops when a mid-only match has confirmed cached QRC', () => {
+    const s = retryTentativeQQ({ ...qqSong, id: undefined })
+    const count = s.calls.length
     assert.equal(s.selected.complete, true)
-    assert.equal(s.selected.marks, 2)
+    s.replyRpc('get_song_detail_yqq', null, 503)
+    assert.equal(s.calls.length, count)
     assert.equal(s.request, null)
+    assert.equal(s.cache.get(s.trackKey).selected.complete, true)
 })
+
+for (const provider of ['qq', 'netease']) {
+    for (const status of [503, 429, 200]) {
+        test(provider + ' keeps confirmed timing and stops on an empty HTTP ' + status + ' response', () => {
+            const s = provider === 'qq' ? retryTentativeQQ() : retryTentativeNetease({ yrc: { lyric: yrc } })
+            const count = s.calls.length
+            assert.equal(s.selected.complete, true)
+            if (provider === 'qq')
+                s.replyRpc('GetPlayLyricInfo', status === 200 ? rpc({}) : null, status)
+            else
+                s.reply('v1?id=10', status === 200 ? {} : null, status)
+            assert.equal(s.coolingDown(provider), status === 429)
+            if (status === 503)
+                assert.equal(s.providerFailures.get(provider).count, 1)
+            assert.equal(s.calls.length, count)
+            assert.equal(s.request, null)
+            assert.equal(s.cache.get(s.trackKey).selected.complete, true)
+            assert.equal(s.selected.marks, 2)
+        })
+    }
+}
 
 test('a temporary duration correction does not permanently demote a trusted fallback', () => {
     const s = fixture({ lookupDuration: 100 })
@@ -378,8 +470,8 @@ function checkTimingRecovery(upgrade) {
     s.duration = 100
     s.checkDuration()
     s.replyRpc('DoSearchForQQMusicLite', qq)
-    s.replyRpc('GetPlayLyricInfo', null)
-    s.reply('songmid=m21', { lyric: line })
+    s.replyRpc('GetPlayLyricInfo', rpc({ lyric: line }))
+    assert.equal(s.request, null)
     assert.equal(s.wordTimed(s.lines), true)
     assert.equal(s.selected.complete, true)
 }
@@ -399,12 +491,8 @@ test('a KRC downloaded during a temporary duration change survives a later QQ li
     s.checkDuration()
     s.reply('songsearch.kugou.com', null)
     s.replyRpc('DoSearchForQQMusicLite', qq)
-    s.replyRpc('GetPlayLyricInfo', null)
-    s.reply('songmid=m21', { lyric: line })
-    s.reply('qqMusicId=m21', null)
-    s.reply('qqMusicId=21', null)
-    s.reply('cloudsearch', null)
-    s.reply('lyrics/search', null)
+    s.replyRpc('GetPlayLyricInfo', rpc({ lyric: line }))
+    assert.equal(s.request, null)
     checkNativeTrack(s)
 })
 
@@ -424,26 +512,81 @@ test('an LX fallback stays visible until a pending KRC regains its original conf
     assert.equal(s.romanizationLines[0].words, 'jia yi')
 })
 
-test('duration recovery after lookup restores the better recording over LX', () => {
+test('duration recovery restores completed YRC over LX after temporary ineligibility', () => {
     const s = fixture({ lookupDuration: 100 })
     s.resolveCache({ lyric: line })
+    const lx = s.lines
+    s.reply('cloudsearch', search(ncm(10, 97000)))
+    s.reply('v1?id=10', { yrc: { lyric: yrc }, ytlrc: { lyric: line } })
+    const timed = s.lines
+    assert.equal(s.request, null)
+    const count = s.calls.length
+    for (const duration of [103, 100, 103, 100]) {
+        s.duration = duration
+        s.checkDuration()
+        assert.equal(s.lines, duration === 100 ? timed : lx)
+        assert.equal(s.selected.marks, duration === 100 ? 2 : 0)
+        assert.equal(s.translationLines.length, duration === 100 ? 2 : 0)
+        assert.equal(s.request, null)
+        assert.equal(s.calls.length, count)
+    }
+})
+
+function temporaryLxFallback(temporary) {
+    const s = fixture({ lookupDuration: 100 })
+    s.resolveCache({ lyric: line })
+    const lx = s.lines
     s.reply('cloudsearch', search(ncm(10, 97000)))
     s.reply('v1?id=10', { yrc: { lyric: yrc.split('\n')[0] + '\n[80000,550](80000,550,0)丙丁' } })
     assert.equal(s.selected.coverage, .5)
-    s.duration = 101
+    const timed = s.lines
+    const pending = s.request
+    s.duration = temporary
     s.checkDuration()
+    assert.equal(s.lines, lx)
     assert.equal(s.selected.marks, 0)
+    assert.equal(s.request, pending)
+    return { s, lx, timed, pending }
+}
+
+test('a new recording conflict rules out temporarily ineligible timing even after recovery', () => {
+    const { s, lx } = temporaryLxFallback(103)
     s.reply('ncmMusicId=10', null)
-    s.reply('musicu.fcg', null, 429)
-    s.reply('lyrics/search', null)
-    s.reply('man=yes', null, 429)
-    assert.equal(s.request, null)
+    s.replyRpc('DoSearchForQQMusicLite', qqSearch({ ...qqSong, interval: 130 }))
+    s.reply('smartbox', null)
+    s.reply('lyrics/search', { data: { items: [{ ...upload, ncmMusicIds: [10], qqMusicIds: ['m21'] }] } })
     s.duration = 100
     s.checkDuration()
-    assert.equal(s.selected.coverage, .5)
-    s.refresh()
-    assert.equal(s.selected.coverage, .5)
+    assert.equal(s.lines, lx)
+    assert.equal(s.selected.marks, 0)
 })
+
+for (const temporary of [101, 103]) {
+    test('a pending YRC upgrade survives a duration change to ' + temporary + 's and back', () => {
+        const { s, timed, pending } = temporaryLxFallback(temporary)
+        s.duration = 100
+        s.checkDuration()
+        assert.equal(s.request, pending)
+        assert.equal(s.lines, timed)
+        s.reply('ncmMusicId=10', ttml)
+        assert.equal(s.selected.complete, true)
+        assert.equal(s.request, null)
+    })
+
+    test('YRC outranks LX again after lookup finishes at ' + temporary + 's', () => {
+        const { s } = temporaryLxFallback(temporary)
+        s.reply('ncmMusicId=10', null)
+        s.reply('musicu.fcg', null, 429)
+        s.reply('lyrics/search', null)
+        s.reply('man=yes', null, 429)
+        assert.equal(s.request, null)
+        s.duration = 100
+        s.checkDuration()
+        assert.equal(s.selected.coverage, .5)
+        s.refresh()
+        assert.equal(s.selected.coverage, .5)
+    })
+}
 
 test('a small duration update rechecks LX coverage without interrupting a valid lookup', () => {
     const s = fixture()
@@ -1389,7 +1532,9 @@ test('late native lyrics cannot update the next track or its cache', () => {
         assert.equal(previous.aborted, true)
         assert.equal(s.request, next)
         assert.equal(s.lines.length, 0)
-        assert.equal(s.cache.size, 0)
+        assert.equal(s.cache.has('next'), false)
+        assert.equal(s.cache.get('key')?.at, undefined)
+        assert.equal(s.cache.get('key')?.lines, undefined)
     }
 })
 

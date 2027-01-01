@@ -43,7 +43,6 @@ QtObject {
     property var selected: null
     property var fallbacks: []
     property var probed: new Set()
-    property string recordingTrackKey: ""
     property var recordingsById: new Map()
     property var remainingSources: []
     readonly property string neteaseApi: (Environment.value("GLAZELIA_NETEASE_API") || "").trim().replace(/\/+$/, "")
@@ -240,12 +239,7 @@ QtObject {
     function clearLyrics() {
         clearTimedLyrics()
         probed = new Set()
-        // A duration correction can interrupt the first lookup before
-        // finish() has cached anything. Keep its checks for this track.
-        if (recordingTrackKey !== trackKey) {
-            recordingTrackKey = trackKey
-            recordingsById = cache.get(trackKey)?.recordingsById || new Map()
-        }
+        recordingsById = cache.get(trackKey)?.recordingsById || new Map()
         plainLyrics = ""
         plainRecording = null
         pureRecordings = null
@@ -255,17 +249,19 @@ QtObject {
         return !(duration > 0) || (previous > 0 && Math.abs(previous - duration) <= 5)
     }
 
-    function recheck(previous: var, freshGroup = null): var {
-        if (!previous || !Selection.inRange(previous, duration))
+    function recheck(previous: var, freshGroup = null, atDuration = duration): var {
+        if (!previous || !Selection.inRange(previous, atDuration))
             return null
         const group = recordingsById.get(previous.sourceIds[0])
-        const trusted = Match.confidence(target, group?.recordings || previous.recordings)
+        const criteria = atDuration === duration ? target : Object.assign({}, target, { duration: atDuration })
+        const trusted = Match.confidence(criteria, group?.recordings || previous.recordings)
         if (trusted === null)
             return null
         // A fresh provider match can confirm cached timing even when the
         // lyric request fails. Duration changes and AMLL links alone cannot.
         const initial = previous.initiallyConfident || (trusted && group === freshGroup)
-        const quality = Selection.withDuration(previous, duration, initial && trusted)
+        const quality = Selection.withDuration(previous, atDuration, initial && trusted)
+        quality.validDuration = atDuration
         quality.initiallyConfident = initial
         return quality
     }
@@ -321,11 +317,17 @@ QtObject {
         let best = null
         const remaining = []
         for (const result of [current].concat(alternatives)) {
-            const quality = recheck(result.selected, freshGroup)
-            if (!quality)
-                continue
-            const checked = { selected: quality, lines: result.lines,
+            const previous = result.selected
+            const quality = recheck(previous, freshGroup)
+            const checked = { selected: quality || previous, lines: result.lines,
                 translation: result.translation, romanization: result.romanization }
+            if (!quality) {
+                // A temporary duration can put a recording outside the match
+                // window. Retain it for revalidation if its old match still holds.
+                if (previous && previous.validDuration !== duration && recheck(previous, null, previous.validDuration))
+                    remaining.push(checked)
+                continue
+            }
             if (preferred(quality, best?.selected)) {
                 if (best)
                     remaining.push(best)
@@ -380,7 +382,7 @@ QtObject {
             lines = []
         }
         const cached = cache.get(trackKey)
-        if (cached && sameDuration(cached.duration)
+        if (cached?.at !== undefined && sameDuration(cached.duration)
                 && (!cached.plainRecording || Match.eligible(target, cached.plainRecording))
                 && (!cached.pureRecordings || Match.confidence(target, cached.pureRecordings))) {
             if (cached.selected)
@@ -415,11 +417,12 @@ QtObject {
         const aliases = recordingsById.get(sourceIds[0])?.ids || sourceIds
         const matches = result => result.selected?.sourceIds.some(id => aliases.includes(id))
         const current = timedResult()
-        const prior = matches(current) ? current : fallbacks.find(matches)
+        const prior = matches(current) ? current : fallbacks.find(result => matches(result) && recheck(result.selected))
         const initial = prior ? prior.selected.initiallyConfident : confident
         const quality = Selection.quality(track.lines, duration, initial && trusted)
         if (!Selection.inRange(quality, duration))
             return false
+        quality.validDuration = duration
         // Only native IDs establish the provenance of auxiliary tracks.
         // An AMLL upload can link other providers to the same recording.
         const sharedSource = sourceIds.some(id => prior?.selected.auxiliaryIds.includes(id))
@@ -457,14 +460,18 @@ QtObject {
         return quality.complete
     }
 
+    function cacheTrack(entry: var) {
+        if (!enabled || !trackKey)
+            return
+        if (cache.size >= 48 && !cache.has(trackKey))
+            cache.delete(cache.keys().next().value)
+        cache.set(trackKey, entry)
+    }
+
     function finish() {
         lookupPending = false
-        if (enabled && trackKey) {
-            if (cache.size >= 48 && !cache.has(trackKey))
-                cache.delete(cache.keys().next().value)
-            cache.set(trackKey, Object.assign(timedResult(), { plain: plainLyrics, plainRecording, pureRecordings,
-                at: Date.now(), duration, fallbacks, recordingsById }))
-        }
+        cacheTrack(Object.assign(timedResult(), { plain: plainLyrics, plainRecording, pureRecordings,
+            at: Date.now(), duration, fallbacks, recordingsById }))
     }
 
     function coolingDown(provider: string): bool {
@@ -690,6 +697,10 @@ QtObject {
         const group = { ids: Array.from(aliases), recordings: Array.from(linked.values()) }
         for (const id of group.ids)
             recordingsById.set(id, group)
+        // A track change can interrupt the first lookup. Remember its IDs
+        // immediately, but only finish() starts the cache retry timer.
+        if (!cache.has(trackKey))
+            cacheTrack({ recordingsById })
         const affected = result => result?.sourceIds.some(id => aliases.has(id))
         if (affected(selected) || affected(heldSelection) || fallbacks.some(result => affected(result.selected)))
             reconsider(timedResult(), fallbacks, song ? group : null)
@@ -751,13 +762,16 @@ QtObject {
             const url = urls.shift() || "https://music.163.com/api/song/lyric?lv=1&id=" + song.id
             store.readJson(url === custom ? "netease-api" : "netease", url, (data, blocked) => {
                 if (blocked) {
-                    store.readAmll("ncmMusicId", song.id, () => store.nextSource())
+                    if (store.selected?.complete)
+                        store.finish()
+                    else
+                        store.readAmll("ncmMusicId", song.id, () => store.nextSource())
                     return
                 }
                 const result = store.neteaseTracks(data)
                 if (result)
                     result.sourceIds = ["ncmMusicId:" + song.id]
-                if (result?.pure) {
+                if (result?.pure && !store.selected?.complete) {
                     if (!store.lines.length && Match.confidence(store.target, recordings)) {
                         store.pureRecordings = recordings.map(Match.recording)
                         store.finish()
@@ -887,7 +901,10 @@ QtObject {
             if (!blocked)
                 return false
             songs.length = 0
-            amll()
+            if (store.selected?.complete)
+                store.finish()
+            else
+                amll()
             return true
         }
         const referer = "https://y.qq.com/portal/player.html"
@@ -932,7 +949,9 @@ QtObject {
                     return
                 }
             }
-            if (!confident && store.lines.length)
+            if (store.selected?.complete)
+                store.finish()
+            else if (!confident && store.lines.length)
                 next()
             else
                 legacy()
@@ -957,8 +976,10 @@ QtObject {
         }
         const found = parse(data?.lyric)
         const sourceIds = qqKeys(song)
-        if (found.length && offer({ lines: found, translation: parse(data.trans), romanization: parse(data.roma),
-                sourceIds }, confident, linkRecordings(sourceIds)))
+        if (found.length)
+            offer({ lines: found, translation: parse(data.trans), romanization: parse(data.roma),
+                sourceIds }, confident, linkRecordings(sourceIds))
+        if (selected?.complete)
             finish()
         else
             next()
