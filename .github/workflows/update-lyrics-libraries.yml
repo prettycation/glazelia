@@ -1,0 +1,102 @@
+name: Update lyrics libraries
+
+on:
+  schedule:
+    - cron: '23 4 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: update-lyrics-libraries
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      artifact: ${{ steps.upload.outputs.artifact-id }}
+      changed: ${{ steps.update.outputs.changed }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - id: update
+        name: Check upstream sources and preserve Qt adaptations
+        shell: bash
+        run: |
+          node .github/lyrics-libraries/update.cjs
+          git diff --check
+          if git diff --quiet -- .github/lyrics-libraries/sources.json; then
+            echo "No updates available."
+            exit 0
+          fi
+          mkdir "$RUNNER_TEMP/candidate"
+          cp .github/lyrics-libraries/sources.json widgets/Shared/vendor/{qrc,krc,pako}.mjs \
+            widgets/Shared/vendor/NOTICE.md "$RUNNER_TEMP/candidate/"
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+      - id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.update.outputs.changed == 'true'
+        with:
+          name: lyrics-libraries-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/candidate/
+          retention-days: 3
+          if-no-files-found: error
+
+  test:
+    needs: prepare
+    if: needs.prepare.outputs.changed == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.prepare.outputs.artifact }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/candidate
+      - name: Stage the candidate libraries
+        shell: bash
+        run: |
+          cp "$RUNNER_TEMP/candidate/"{qrc.mjs,krc.mjs,pako.mjs,NOTICE.md} widgets/Shared/vendor/
+          cp "$RUNNER_TEMP/candidate/sources.json" .github/lyrics-libraries/
+      - uses: ./.github/lyrics-libraries/qt
+      - name: Test candidate libraries in Node
+        run: node --test .github/test-lyrics*.cjs
+
+  propose:
+    needs: [prepare, test]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.prepare.outputs.artifact }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/candidate
+      - name: Open a review without executing the candidate
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE: ${{ github.event.repository.default_branch }}
+        run: bash .github/lyrics-libraries/propose.sh

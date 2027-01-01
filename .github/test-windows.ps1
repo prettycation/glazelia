@@ -406,12 +406,29 @@ window_rules:
     # Verify real QML singletons with the actual desktop overlay and dashboard.
     if (Test-Path "$env:YASB_CONFIG_HOME\widgets\Shared\MediaStore.qml") {
         $desktopPath = Join-Path $env:YASB_CONFIG_HOME 'widgets\FrameDesktop\FrameDesktop.qml'
-        $desktopQml = (Get-Content $desktopPath -Raw).Replace('import Yasb.Bar', "import Yasb.Bar`nimport Yasb`nimport `"../Shared`"`nimport `"../Shared/LyricsTiming.js`" as Timing")
-        $desktopProbe = @'
+        $desktopImports = @'
+import Yasb.Bar
+import Yasb
+import "../Shared/LyricsTiming.js" as Timing
+import "../Shared/LyricsCodec.mjs" as Codec
+import "../Shared/LyricsNative.js" as Native
+'@
+        $desktopQml = (Get-Content $desktopPath -Raw).Replace('import Yasb.Bar', $desktopImports)
+        $qrc = (Get-Content "$PSScriptRoot/fixtures/lyrics.qrc.hex" -Raw).Trim() | ConvertTo-Json
+        $krc = (Get-Content "$PSScriptRoot/fixtures/lyrics.krc.base64" -Raw).Trim() | ConvertTo-Json
+        $desktopProbe = @"
     Timer {
         interval: 500
         running: true
         repeat: true
+        readonly property bool validQrc: checkNative(Native.parseQrc(Codec.qrc($qrc)))
+        readonly property bool validKrc: checkNative(Native.parseKrc(Codec.krc($krc)))
+        function checkNative(track) {
+            const rows = Timing.prepare(track.lines, [], 90)
+            return rows.length === 2 && rows.every(row => !row.estimated)
+                && rows[0].words === "甲乙" && rows[0].units[1]?.start === .4
+                && rows[1].words === "丙丁" && rows[1].units[1]?.start === .25
+        }
         onTriggered: {
             const overlay = overlayLoader.item
             if (!overlay)
@@ -434,6 +451,7 @@ window_rules:
                 desktopDemand: MonitorStore.desktopActive,
                 cpuInterval: MonitorStore.cpu?.updateInterval ?? 0,
                 gpuInterval: MonitorStore.gpu?.updateInterval ?? 0,
+                qrc: validQrc, krc: validKrc,
                 parser: lines.length === 2 && Math.abs(lines[0].at - 1.1) < .001
                     && lines[0].characterUnits.length === 2 && lines[0].words === "onetwo"
                     && !display[0].estimated && display[0].units.length === 2
@@ -448,7 +466,7 @@ window_rules:
             }))
         }
     }
-'@
+"@
         $desktopQml.Insert($desktopQml.LastIndexOf('}'), "`n$desktopProbe`n") | Set-Content $desktopPath -Encoding utf8
         $dashboardPath = Join-Path $env:YASB_CONFIG_HOME 'widgets\FrameDashboard\FrameDashboard.qml'
         $dashboardQml = Get-Content $dashboardPath -Raw
@@ -588,7 +606,7 @@ window_rules:
         Wait-For 'Desktop overlay uses shared media, CPU, RAM and GPU and parses timed lyrics' {
             $p = Get-Content "$env:YASB_CONFIG_HOME\desktop-smoke.json" -Raw | ConvertFrom-Json
             $p.visible -and $p.sharedPlayer -and $p.sharedCpu -and $p.sharedGpu -and
-                $p.sharedMemory -and $p.desktopDemand -and $p.parser
+                $p.sharedMemory -and $p.desktopDemand -and $p.parser -and $p.qrc -and $p.krc
         } 90
         New-Item "$env:YASB_CONFIG_HOME\desktop-dashboard-start" -ItemType File | Out-Null
         Wait-For 'Dashboard shares monitors, reads native C drive and enumerates physical disks' {

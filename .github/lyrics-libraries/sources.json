@@ -1,0 +1,11 @@
+{
+  "qrc-decoder": {
+    "version": "1.0.2",
+    "integrity": "sha512-BLU8Mh0dcBq7EtWFEgnYBeUk/8VMpQU0z6KY3v/6Wz+497bc6WdOhQ51T+21DFNmJ0kWLhpmCyAfyVul739RFg=="
+  },
+  "pako": {
+    "version": "2.1.0",
+    "integrity": "sha512-w+eufiZ1WuJYgPXbV/PO3NCMEc3xqylkKHzp8bxp1uW4qaSNQUkwmLLEc3kKsfz8lpV1F8Ht3U1Cm+9Srog2ug=="
+  },
+  "KuGouMusicApi": "ea838d367cd13650920448e4777c52fabbbc72f3"
+}
