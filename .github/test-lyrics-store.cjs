@@ -1117,7 +1117,7 @@ test('plain lyrics survive caching and reloading a timed upgrade before it is re
     assert.equal(s.dashboardLines[0]?.text, 'example')
 })
 
-test('rejecting a timed upgrade rechecks the plain recording at the current duration', () => {
+function rejectUpgradeAtLongerDuration() {
     const s = upgradePlainLyrics(97)
     s.duration = 103
     s.checkDuration()
@@ -1125,8 +1125,93 @@ test('rejecting a timed upgrade rechecks the plain recording at the current dura
     s.replyRpc('DoSearchForQQMusicLite', qqSearch({ ...qqSong, interval: 130 }))
     assert.equal(s.dashboardLines.length, 0)
     assert.equal(s.lookupPending, true)
+    return s
+}
+
+test('rejecting a timed upgrade rechecks the plain recording at the current duration', () => {
+    const s = rejectUpgradeAtLongerDuration()
     finishWithMisses(s, 503)
     assert.equal(s.cache.get(s.trackKey).plain, '')
+})
+
+for (const when of ['during lookup', 'after lookup', 'after reload']) {
+    test('plain lyrics recover ' + when + ' when the player returns to a matching duration', () => {
+        const s = rejectUpgradeAtLongerDuration()
+        if (when !== 'during lookup') {
+            finishWithMisses(s, 503)
+            assert.equal(s.cache.get(s.trackKey).plain, '')
+            if (when === 'after reload')
+                s.refresh()
+        }
+        assert.equal(s.dashboardLines.length, 0)
+        const pending = s.request
+        s.duration = 100
+        s.checkDuration()
+        assert.equal(s.request, pending)
+        assert.equal(s.dashboardLines[0]?.text, 'example')
+        assert.equal(s.lookupPending, false)
+        finishWithMisses(s, 503)
+        assert.equal(s.cache.get(s.trackKey).plain, 'example')
+        s.refresh()
+        assert.equal(s.dashboardLines[0]?.text, 'example')
+        assert.equal(s.plainRecording.duration, 97)
+    })
+}
+
+test('a newer LRCLIB result replaces suspended plain text', () => {
+    const s = rejectUpgradeAtLongerDuration()
+    while (s.request && !s.request.url.includes('lrclib.net'))
+        s.request.reply(null, 404)
+    s.reply('lrclib.net', [{ trackName: 'Sample', artistName: 'Lyra', duration: 103, plainLyrics: 'new' }])
+    finishWithMisses(s)
+    s.duration = 100
+    s.checkDuration()
+    s.refresh()
+    assert.equal(s.dashboardLines[0]?.text, 'new')
+    assert.equal(s.plainRecording.duration, 103)
+})
+
+function instrumentalAfterPlain(dt) {
+    let now = 0
+    const s = fixture({ Date: { now: () => now } })
+    s.lookup.restart = () => s.startOnline()
+    s.searchLrclib()
+    s.reply('lrclib.net', [{ trackName: 'Sample', artistName: 'Lyra', duration: 100, plainLyrics: 'example' }])
+    s.reply('search.kuwo.cn', null)
+    now += 61000
+    s.refresh()
+    assert.equal(s.dashboardLines[0].text, 'example')
+    s.reply('cloudsearch', search(ncm(10, dt)))
+    s.reply('v1?id=10', { pureMusic: true })
+    return s
+}
+
+test('a trusted instrumental verdict hides plain lyrics immediately and on reload until it expires', () => {
+    const s = instrumentalAfterPlain(100000)
+    assert.equal(s.dashboardLines.length, 0)
+    assert.equal(s.cache.get(s.trackKey).plain, '')
+    assert.equal(s.request, null)
+    const count = s.calls.length
+    s.refresh()
+    assert.equal(s.dashboardLines.length, 0)
+    assert.ok(s.pureRecordings)
+    assert.equal(s.calls.length, count)
+    s.cache.get(s.trackKey).at -= 61000
+    s.refresh()
+    assert.equal(s.dashboardLines[0]?.text, 'example')
+    assert.match(s.request.url, /cloudsearch/)
+})
+
+test('plain lyrics return when a duration correction invalidates the instrumental verdict', () => {
+    const s = instrumentalAfterPlain(97000)
+    s.refresh()
+    assert.equal(s.dashboardLines.length, 0)
+    s.scheduleRefresh = () => s.refresh()
+    s.duration = 104
+    s.checkDuration()
+    assert.equal(s.pureRecordings, null)
+    assert.equal(s.dashboardLines[0]?.text, 'example')
+    assert.equal(s.cache.get(s.trackKey).plain, 'example')
 })
 
 test('a preview cannot suppress the full recording or stop the lookup', () => {
@@ -1650,6 +1735,43 @@ test('a QQ search retry without a repeated title alias keeps lines and permits a
     s.replyRpc('GetPlayLyricInfo', rpc({ lyric: qrc }))
     assert.equal(s.selected.complete, true)
     assert.equal(s.request, null)
+})
+
+for (const order of ['on retry', 'later in the same response', 'first in the same response']) {
+    test('QQ can supply a missing search alias ' + order, () => {
+        let now = 0
+        const s = fixture({ preferredSource: 'qq', Date: { now: () => now } })
+        const hit = { ...qqSong, title: '样本' }
+        const bilingual = { ...hit, name: 'Sample' }
+        s.lookup.restart = () => s.startOnline()
+        s.refresh()
+        if (order === 'on retry') {
+            s.replyRpc('DoSearchForQQMusicLite', qqSearch(hit))
+            finishWithMisses(s)
+            now += 61000
+            s.refresh()
+            s.replyRpc('DoSearchForQQMusicLite', qqSearch(bilingual))
+        } else {
+            s.replyRpc('DoSearchForQQMusicLite', order.startsWith('first')
+                ? qqSearch(bilingual, hit) : qqSearch(hit, bilingual))
+        }
+        const param = s.replyRpc('GetPlayLyricInfo', rpc({ lyric: qrc }))
+        assert.equal(param.songID, 21)
+        assert.equal(s.selected.complete, true)
+        assert.equal(s.request, null)
+        assert.equal(s.cache.get(s.trackKey).lines.length, 2)
+    })
+}
+
+test('a later QQ alias cannot replace an earlier explicit alias or erase conflicting metadata', () => {
+    const hit = { ...qqSong, title: '样本' }
+    for (const change of [{ mid: undefined }, { id: undefined }, { mid: 'm22' }, { id: 22 },
+        { title: '另一首歌' }, { title: '样本 (Live)' }, { name: 'Other' }, { interval: 130 }, { singer: 'Another' }]) {
+        const s = fixture()
+        s.qqCandidates(qqSearch({ ...hit, ...change }))
+        s.qqCandidates(qqSearch({ ...hit, name: 'Sample' }))
+        assert.equal(Match.confidence(s.target, s.recordingsById.get('qqMusicId:m21').recordings), null)
+    }
 })
 
 test('QQ search aliases require both IDs and the full title and cannot override new evidence', () => {

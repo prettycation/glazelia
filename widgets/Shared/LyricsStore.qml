@@ -273,15 +273,22 @@ QtObject {
     }
 
     function plainResult(): var {
-        return plainFallback || { plain: plainLyrics, plainRecording }
+        return { plain: plainLyrics, plainRecording, plainFallback }
     }
 
-    function restorePlain(result: var) {
-        if (result?.plainRecording && Match.eligible(target, result.plainRecording)) {
-            plainLyrics = result.plain
-            plainRecording = result.plainRecording
-        }
-        plainFallback = null
+    // Keep the LRCLIB candidate independent of what the dashboard can show.
+    // A timed result, an instrumental verdict or a duration change can hide it.
+    function updatePlain() {
+        const show = plainFallback && !selected && !pureRecordings && Match.eligible(target, plainFallback.recording)
+        plainLyrics = show ? plainFallback.text : ""
+        plainRecording = show ? plainFallback.recording : null
+        if (show)
+            lookupPending = false
+        // A duration correction can restore the text after finish(), without
+        // another request. Keep the original retry time and recording evidence.
+        const cached = cache.get(trackKey)
+        if (plainFallback && cached?.plainFallback === plainFallback)
+            Object.assign(cached, plainResult())
     }
 
     function applyResult(result: var) {
@@ -289,11 +296,7 @@ QtObject {
         lines = result.lines
         translationLines = result.translation
         romanizationLines = result.romanization
-        // A later provider may still rule out every timed candidate.
-        if (plainRecording)
-            plainFallback = { plain: plainLyrics, plainRecording }
-        plainLyrics = ""
-        plainRecording = null
+        updatePlain()
         lookupPending = false
     }
 
@@ -362,7 +365,7 @@ QtObject {
             applyResult(best)
         } else if (current.selected) {
             clearTimedLyrics()
-            restorePlain(plainFallback)
+            updatePlain()
             lookupPending = !plainLyrics
         }
         // Even an empty retry must carry suspended recordings through finish().
@@ -376,7 +379,7 @@ QtObject {
             return
         }
         if (!selected) {
-            if (lines.length || !fallbacks.length || pureRecordings)
+            if (lines.length || pureRecordings || (!fallbacks.length && !plainFallback))
                 return
             const manual = manualLyrics()
             if (manual.length) {
@@ -386,7 +389,10 @@ QtObject {
                 lookupPending = false
                 return
             }
-            reconsider(timedResult(), fallbacks)
+            if (fallbacks.length)
+                reconsider(timedResult(), fallbacks)
+            if (!selected)
+                updatePlain()
             // Keep the current request and its remaining providers when
             // only line timing has recovered.
             if (selected?.complete) {
@@ -432,17 +438,19 @@ QtObject {
         const cached = cache.get(trackKey)
         if (cached?.duration !== undefined && sameDuration(cached.duration)) {
             const fresh = cached.at !== undefined && Date.now() - cached.at < 60000
+            plainFallback = cached.plainFallback
             if (fresh && cached.pureRecordings && Match.confidence(target, cached.pureRecordings)) {
                 pureRecordings = cached.pureRecordings
                 lookupPending = false
                 return
             }
-            restorePlain(cached)
             // Timed alternatives belong to independent recordings. A stale
             // instrumental verdict or plain lyric cannot rule them out.
             if (cached.selected || cached.fallbacks.length)
                 reconsider(cached.selected ? cached : timedResult(), cached.fallbacks)
-            const miss = !cached.selected && !cached.pureRecordings && !cached.plainRecording
+            if (!selected)
+                updatePlain()
+            const miss = !cached.selected && !cached.pureRecordings && !plainFallback
             if (selected?.complete || (fresh && (selected || plainLyrics || miss))) {
                 lookupPending = false
                 return
@@ -824,6 +832,7 @@ QtObject {
                 if (result?.pure && !store.selected?.complete) {
                     if (!store.lines.length && Match.confidence(store.target, recordings)) {
                         store.pureRecordings = recordings.map(Match.recording)
+                        store.updatePlain()
                         store.finish()
                     } else
                         next()
@@ -899,18 +908,24 @@ QtObject {
 
     function qqCandidates(data: var): var {
         const songs = QQ.songs(data)
+        // A translated name can arrive on a retry or later on this page.
+        // Reconcile missing aliases before linking any hit rechecks the group.
         for (const song of songs) {
-            // A retry can omit a translated name. Recover only that field
-            // before linking the hit rechecks any displayed lyrics.
-            if (song.mid && song.id && !song.titles.length) {
-                const group = recordingsById.get("qqMusicId:" + song.mid)
-                const known = group?.recordings.find(hit => hit.mid === song.mid && hit.id === song.id
-                    && hit.title === song.title && hit.titles?.length)
-                if (known)
-                    song.titles = known.titles
+            if (!song.mid || !song.id)
+                continue
+            const group = recordingsById.get("qqMusicId:" + song.mid)
+            const same = hit => hit.mid === song.mid && hit.id === song.id && hit.title === song.title
+            const matches = songs.concat(group?.recordings || []).filter(same)
+            const known = matches.find(hit => hit.titles?.length)
+            if (!known)
+                continue
+            for (const hit of matches) {
+                if (!hit.titles?.length)
+                    hit.titles = known.titles
             }
-            linkRecordings(qqKeys(song), song)
         }
+        for (const song of songs)
+            linkRecordings(qqKeys(song), song)
         // A mid-only hit can still acquire missing credits and duration from QQ.
         const ranked = Match.rank(target, songs).filter(song =>
             !lines.length || !song.id || Match.confident(target, song))
@@ -1185,9 +1200,8 @@ QtObject {
             }
             const plain = ranked.find(result => typeof result.plain === "string" && result.plain.trim())
             if (plain) {
-                store.plainLyrics = plain.plain.trim()
-                store.plainRecording = Match.recording(plain)
-                store.lookupPending = false
+                store.plainFallback = { text: plain.plain.trim(), recording: Match.recording(plain) }
+                store.updatePlain()
             }
             if (store.leadArtist)
                 store.searchKuwo()
