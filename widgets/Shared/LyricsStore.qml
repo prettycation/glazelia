@@ -1011,11 +1011,8 @@ QtObject {
                 return
             const info = QQ.result(data)?.track_info
             const detail = QQ.normalize(info, {
-                title: song.title, album: song.album, duration: song.duration
+                title: song.title, titles: song.titles, album: song.album, duration: song.duration
             })
-            // QQ can omit the translated name that matched the player title.
-            if (detail && detail.title === song.title && !detail.titles.length)
-                detail.titles = song.titles
             if (verifyCredits && (detail?.mid !== song.mid || detail.id !== song.id)) {
                 const eligible = store.tentativeQQDetail(song, info, detail)
                 if (confident === false && !store.lines.length && eligible)

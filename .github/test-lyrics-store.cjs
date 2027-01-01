@@ -1533,13 +1533,42 @@ test('a verified QQ pair can confirm a duet using the matching search title alia
     assert.equal(s.request, null)
 })
 
+for (const [reason, reply, status] of [
+    ['HTTP 503', null, 503],
+    ['a null result', null, 200],
+    ['empty track info', rpc({ track_info: {} }), 200],
+    ['a matching title without IDs', rpc({ track_info: { title: '样本' } }), 200]
+]) {
+    test(`QQ keeps the search title alias for tentative QRC after ${reason}`, () => {
+        const s = interruptedDuet({ lx: false })
+        s.replyRpc('DoSearchForQQMusicLite', qqSearch(bilingualDuet))
+        s.replyRpc('get_song_detail_yqq', reply, status)
+        assertTentativeDuetQrc(s)
+        assert.equal(s.displayLines.length, 2)
+        assert.equal(s.cache.get(s.trackKey).lines.length, 2)
+    })
+}
+
+test('a matching QQ search alias cannot bypass a detail cooldown', () => {
+    const s = interruptedDuet({ lx: false })
+    s.replyRpc('DoSearchForQQMusicLite', qqSearch(bilingualDuet))
+    s.replyRpc('get_song_detail_yqq', null, 429)
+    assert.equal(s.coolingDown('qq'), true)
+    s.reply('qqMusicId=m21', null)
+    s.reply('qqMusicId=21', null)
+    assert.match(s.request.url, /cloudsearch/)
+})
+
 test('QQ cannot borrow a search title alias over conflicting detail metadata', () => {
-    for (const ids of [{ mid: undefined }, { id: undefined }, {}]) {
-        for (const changed of [{ title: '另一首歌' }, { title: '样本 (Live)' }, { name: 'Other' },
-            { interval: 130 }, { singer: 'Another' }, { mid: 'm22', id: 22 }]) {
+    for (const ids of [{ mid: 'm21' }, { id: 21 }, { mid: 'm21', id: 21 }, {}]) {
+        const conflicts = [{ title: '另一首歌' }, { title: '样本 (Live)' }, { name: 'Other' },
+            { interval: 130 }, { singer: 'Another' }]
+        if (ids.mid || ids.id)
+            conflicts.push({ mid: ids.mid && 'm22', id: ids.id && 22 })
+        for (const changed of conflicts) {
             const s = interruptedDuet({ lx: false })
             s.replyRpc('DoSearchForQQMusicLite', qqSearch(bilingualDuet))
-            const detail = { ...duet, title: '样本', ...changed, ...ids }
+            const detail = { ...ids, title: '样本', singer: duet.singer, interval: 100, ...changed }
             s.replyRpc('get_song_detail_yqq', rpc({ track_info: detail }))
             assert.match(s.request.url, /cloudsearch/)
             assert.equal(s.lines.length, 0)
@@ -1564,6 +1593,11 @@ function checkTentativeDuetQrc(changed, hit = duet) {
     const s = interruptedDuet({ lx: false })
     s.replyRpc('DoSearchForQQMusicLite', qqSearch(hit))
     s.replyRpc('get_song_detail_yqq', rpc({ track_info: { ...duet, singer: 'Lyra', ...changed } }))
+    assertTentativeDuetQrc(s)
+    return s
+}
+
+function assertTentativeDuetQrc(s) {
     const params = s.replyRpc('GetPlayLyricInfo', rpc({ lyric: qrc }))
     assert.equal(params.songID, 21)
     assert.equal(Qt.atob(params.singerName), 'Lyra, Vega')
@@ -1576,7 +1610,6 @@ function checkTentativeDuetQrc(changed, hit = duet) {
     assert.equal(s.selected.complete, false)
     assert.equal(s.selected.marks, 2)
     assert.equal(s.cache.get(s.trackKey).selected.marks, 2)
-    return s
 }
 
 test('a QQ detail naming only the lead singer keeps the original duet QRC as a fallback', () => {

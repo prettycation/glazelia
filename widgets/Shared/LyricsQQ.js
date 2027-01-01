@@ -67,9 +67,11 @@ function normalize(item, fallback = null) {
         || text(item.albumname) || text(item.album)
     const seconds = item.interval || item.duration
     const duration = typeof seconds === "number" ? seconds : Number(text(seconds))
-    // The full title carries the edition. QQ may also supply a plain name.
+    // Details can omit the translated name that matched the player. Never
+    // carry it across a different full title, which may identify another edition.
     const name = text(item.name)
-    return { title, titles: name && name !== title ? [name] : [],
+    const aliases = title === fallback?.title ? fallback.titles || [] : []
+    return { title, titles: name && name !== title ? [name] : aliases,
         artists: artists.length ? artists : fallback?.artists || [], album: album || fallback?.album || "",
         duration: Number.isFinite(duration) && duration > 0 ? duration : fallback?.duration || 0, id, mid }
 }
