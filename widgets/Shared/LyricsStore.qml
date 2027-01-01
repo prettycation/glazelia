@@ -461,12 +461,18 @@ QtObject {
                 updatePlain()
             // A suspended text warrants a lookup at the corrected duration.
             // Once that lookup finishes, toggling lyrics must respect its retry time.
-            const miss = !cached.selected && !cached.pureRecordings && (!plainFallback || cached.duration === duration)
-            const reusePlain = !cached.plainPending && (plainLyrics || miss)
+            const sameMillis = Math.round(cached.duration * 1000) === Math.round(duration * 1000)
+            const miss = !cached.selected && !cached.pureRecordings && (!plainFallback || sameMillis)
+            const reusePlain = cached.plainPendingDuration === undefined && (plainLyrics || miss)
             if (selected?.complete || (fresh(cached) && (selected || reusePlain))) {
                 lookupPending = false
                 return
             }
+        } else if (cached?.plainPendingDuration !== undefined && sameDuration(cached.plainPendingDuration)) {
+            // A replacement can outlive the previous lookup's duration window.
+            // Recheck just its recording and still schedule the interrupted lookup.
+            plainFallback = cached.plainFallback
+            updatePlain()
         }
         if (readLxCache || fetchOnline)
             lookup.restart()
@@ -1220,7 +1226,7 @@ QtObject {
                 const entry = cached?.duration !== undefined && store.sameDuration(cached.duration)
                     ? cached : { duration: store.duration, fallbacks: store.fallbacks, recordingsById: store.recordingsById }
                 entry.plainFallback = store.plainFallback
-                entry.plainPending = true
+                entry.plainPendingDuration = store.duration
                 store.cacheTrack(entry)
                 store.updatePlain()
             }

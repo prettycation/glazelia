@@ -1071,7 +1071,7 @@ function finishWithMisses(s, status = 404) {
     assert.equal(s.request, null)
 }
 
-test('a completed miss with suspended plain text keeps its retry deadline across toggles', () => {
+function checkMissCooldown(durations) {
     let now = 0
     const s = fixture({ Date: { now: () => now } })
     s.lookup.restart = () => s.startOnline()
@@ -1087,8 +1087,10 @@ test('a completed miss with suspended plain text keeps its retry deadline across
     const count = s.calls.length
     const at = s.cache.get(s.trackKey).at
     assert.equal(at, now)
-    for (const elapsed of [1, 30000, 59999]) {
-        now = at + elapsed
+    for (const [i, duration] of durations.entries()) {
+        now = at + [1, 30000, 59999][i]
+        s.duration = duration
+        s.checkDuration()
         s.enabled = false
         s.scheduleRefresh()
         s.enabled = true
@@ -1108,6 +1110,14 @@ test('a completed miss with suspended plain text keeps its retry deadline across
     now = at + 60000
     s.refresh()
     assert.match(s.request.url, /cloudsearch/)
+}
+
+test('a completed miss with suspended plain text keeps its retry deadline across toggles', () => {
+    checkMissCooldown([103, 103, 103])
+})
+
+test('sub-millisecond duration jitter does not restart a completed miss with suspended text', () => {
+    checkMissCooldown([103.0001, 103.0002, 103.0003])
 })
 
 test('a first plain result survives a duration refresh while Kuwo is still pending', () => {
@@ -1139,7 +1149,7 @@ test('a first plain result survives a duration refresh while Kuwo is still pendi
     assert.equal(scheduled, false)
 })
 
-test('a replacement plain result cannot inherit the completed lookup time while Kuwo is pending', () => {
+function pendingPlainReplacement() {
     const s = fixture()
     s.lookup.restart = () => s.startOnline()
     s.searchLrclib()
@@ -1152,6 +1162,11 @@ test('a replacement plain result cannot inherit the completed lookup time while 
     s.reply('lrclib.net', [{ trackName: 'Sample', artistName: 'Lyra', duration: 106, plainLyrics: 'second' }])
     assert.match(s.request.url, /search.kuwo.cn/)
     assert.equal(s.dashboardLines[0]?.text, 'second')
+    return s
+}
+
+test('a replacement plain result cannot inherit the completed lookup time while Kuwo is pending', () => {
+    const s = pendingPlainReplacement()
     s.duration = 100
     s.checkDuration()
     assert.equal(s.dashboardLines.length, 0)
@@ -1165,6 +1180,27 @@ test('a replacement plain result cannot inherit the completed lookup time while 
     s.refresh()
     assert.equal(s.request, null)
     assert.equal(s.dashboardLines[0]?.text, 'second')
+})
+
+test('a pending LRCLIB replacement survives a reload outside the previous lookup window', () => {
+    const s = pendingPlainReplacement()
+    const pending = s.request
+    s.duration = 106
+    s.checkDuration()
+    assert.equal(s.dashboardLines[0]?.text, 'second')
+    s.enabled = false
+    s.scheduleRefresh()
+    assert.equal(pending.aborted, true)
+    s.enabled = true
+    s.scheduleRefresh()
+    assert.equal(s.dashboardLines[0]?.text, 'second')
+    assert.equal(s.plainRecording.duration, 106)
+    assert.match(s.request?.url || '', /cloudsearch/)
+    finishWithMisses(s, 503)
+    assert.equal(s.cache.get(s.trackKey).plain, 'second')
+    s.refresh()
+    assert.equal(s.dashboardLines[0]?.text, 'second')
+    assert.equal(s.request, null)
 })
 
 function upgradePlainLyrics(duration = 100) {
