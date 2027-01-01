@@ -135,20 +135,16 @@ function artistNames(name) {
 
 // A catalog may combine several singers in one string or attach alternate
 // names to one singer. One credit can never stand in for two artists.
-function artistScore(target, artists, allowAliases) {
-    if (!target.length)
-        return 1
+function matchArtists(target, artists, allowAliases) {
     const names = []
     const creditsList = typeof artists === "string" ? [artists] : list(artists)
     for (const entry of creditsList) {
         const split = credits(typeof entry === "string" ? entry : entry?.name)
         for (const name of split) {
             const other = allowAliases && split.length === 1 ? aliases(entry).slice(0, 8).concat(artistNames(name)) : []
-            names.push({ name: key(name), other: other.map(key).filter(alias => alias.length >= 2) })
+            names.push({ credit: name, name: key(name), other: other.map(key).filter(alias => alias.length >= 2) })
         }
     }
-    if (!names.length)
-        return 0
     const wanted = target.map(key)
     const used = new Set()
     let lead = false
@@ -174,11 +170,28 @@ function artistScore(target, artists, allowAliases) {
         if (i === 0 && index === 0)
             lead = true
     }
-    if (used.size === wanted.length && used.size === names.length)
+    return { used, names, lead }
+}
+
+// Keep the spelling that matched a sparse search hit. A hit without a
+// duration cannot independently verify an alias from the detail response.
+function completeCredits(earlier, confirmed) {
+    const wanted = credits(earlier.join("/"))
+    const { used, names } = matchArtists(wanted, confirmed, true)
+    if (used.size !== wanted.length || used.size === names.length)
+        return earlier
+    return wanted.concat(names.filter((_, i) => !used.has(i)).map(entry => entry.credit))
+}
+
+function artistScore(target, artists, allowAliases) {
+    if (!target.length)
+        return 1
+    const { used, names, lead } = matchArtists(target, artists, allowAliases)
+    if (used.size === target.length && used.size === names.length)
         return 1
     // A shared guest alone is weak evidence, even on the same compilation.
-    return lead && used.size === Math.min(wanted.length, names.length)
-        ? Math.max(0.7, used.size / Math.max(wanted.length, names.length)) : 0
+    return lead && used.size === Math.min(target.length, names.length)
+        ? Math.max(0.7, used.size / Math.max(target.length, names.length)) : 0
 }
 
 // SMTC carries no recording ID. A usable fallback and a match strong enough

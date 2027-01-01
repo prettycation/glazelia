@@ -275,6 +275,8 @@ QtObject {
         lines = result.lines
         translationLines = result.translation
         romanizationLines = result.romanization
+        plainLyrics = ""
+        plainRecording = null
         lookupPending = false
     }
 
@@ -292,7 +294,7 @@ QtObject {
     // Keep the best fallback per recording, including late LX hits and
     // downloads temporarily outranked while the player refines its duration.
     function independentResults(winner: var, earlier: var): var {
-        const current = recordingKey(winner)
+        const current = winner && recordingKey(winner)
         const saved = new Map()
         const onlineLimit = 8
         for (const result of earlier) {
@@ -336,15 +338,17 @@ QtObject {
                 remaining.push(checked)
             }
         }
+        const saved = independentResults(best?.selected, remaining)
         if (best) {
             if (best.lines !== current.lines)
                 releaseHold()
-            fallbacks = independentResults(best.selected, remaining)
             applyResult(best)
-        } else {
+        } else if (current.selected) {
             clearTimedLyrics()
             lookupPending = true
         }
+        // Even an empty retry must carry suspended recordings through finish().
+        fallbacks = saved
     }
 
     function checkDuration() {
@@ -354,11 +358,23 @@ QtObject {
             return
         }
         if (!selected) {
-            // A duration correction can leave no fallback on screen. Reuse
-            // refresh() so manual lyrics still win and stale retries stop.
-            const cached = cache.get(trackKey)
-            if (!lines.length && cached?.selected && sameDuration(cached.duration) && recheck(cached.selected))
-                refresh()
+            if (lines.length || !fallbacks.length || pureRecordings)
+                return
+            const manual = manualLyrics()
+            if (manual.length) {
+                cancel()
+                clearLyrics()
+                lines = manual
+                lookupPending = false
+                return
+            }
+            reconsider(timedResult(), fallbacks)
+            // Keep the current request and its remaining providers when
+            // only line timing has recovered.
+            if (selected?.complete) {
+                cancel()
+                finish()
+            }
             return
         }
         const previous = selected
@@ -366,6 +382,14 @@ QtObject {
         if (!selected || (!request && !waitingForPlayback
                 && (previous.confident !== selected.confident || previous.short !== selected.short)))
             scheduleRefresh()
+    }
+
+    function manualLyrics(): var {
+        const path = lyricsDirectory + "\\" + track.replace(/[<>:"/\\|?*]/g, "_") + ".lrc"
+        if (!FileStore.exists(path))
+            return []
+        const manual = parseLrc(FileStore.read(path))
+        return manual.some(line => line.words.length > 0) ? manual : []
     }
 
     function refresh() {
@@ -378,23 +402,19 @@ QtObject {
             lookupPending = false
             return
         }
-        const path = lyricsDirectory + "\\" + track.replace(/[<>:"/\\|?*]/g, "_") + ".lrc"
-        if (FileStore.exists(path)) {
-            lines = parseLrc(FileStore.read(path))
-            if (lines.some(line => line.words.length > 0)) {
-                lookupPending = false
-                return
-            }
-            lines = []
+        lines = manualLyrics()
+        if (lines.length) {
+            lookupPending = false
+            return
         }
         const cached = cache.get(trackKey)
         if (cached?.at !== undefined && sameDuration(cached.duration)
                 && (!cached.plainRecording || Match.eligible(target, cached.plainRecording))
                 && (!cached.pureRecordings || Match.confidence(target, cached.pureRecordings))) {
-            if (cached.selected)
-                reconsider(cached, cached.fallbacks)
             plainLyrics = cached.plain
             plainRecording = cached.plainRecording
+            if (cached.selected || (cached.fallbacks.length && !cached.pureRecordings))
+                reconsider(cached, cached.fallbacks)
             lookupPending = !!cached.selected && !selected
             if (!lookupPending && (selected?.complete || Date.now() - cached.at < 60000)) {
                 pureRecordings = cached.pureRecordings
@@ -458,11 +478,8 @@ QtObject {
                 }
             }
         }
-        if (selected)
-            fallbacks = independentResults(quality, [current].concat(fallbacks))
+        fallbacks = independentResults(quality, selected ? [current].concat(fallbacks) : fallbacks)
         applyResult(result)
-        plainLyrics = ""
-        plainRecording = null
         return quality.complete
     }
 
@@ -891,14 +908,10 @@ QtObject {
     function completeQQCredits(detail: var) {
         if (!Match.confident(target, detail))
             return
-        const names = artists => Match.credits(artists.join("/")).map(Match.key)
-        const confirmed = names(detail.artists)
         for (const hit of recordingsById.get("qqMusicId:" + detail.mid).recordings) {
             if (hit.mid !== detail.mid || (hit.id && hit.id !== detail.id))
                 continue
-            const earlier = names(hit.artists)
-            if (earlier.length < confirmed.length && earlier.every(name => confirmed.includes(name)))
-                hit.artists = detail.artists
+            hit.artists = Match.completeCredits(hit.artists, detail.artists)
         }
     }
 

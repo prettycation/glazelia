@@ -533,6 +533,52 @@ test('duration recovery restores completed YRC over LX after temporary ineligibi
     }
 })
 
+function pendingQrcWithCachedLines() {
+    const s = fixture()
+    s.scheduleRefresh = () => s.refresh()
+    s.lookup.restart = () => s.startOnline()
+    s.refresh()
+    s.reply('cloudsearch', search(ncm(10, 97000)))
+    s.reply('v1?id=10', { lrc: { lyric: line } })
+    s.reply('ncmMusicId=10', null)
+    s.reply('musicu.fcg', null, 429)
+    s.reply('lyrics/search', null)
+    s.reply('man=yes', null, 429)
+    assert.equal(s.request, null)
+    s.providerFailures.clear()
+    s.duration = 103
+    s.checkDuration()
+    s.reply('cloudsearch', null)
+    s.replyRpc('DoSearchForQQMusicLite', qq)
+    return s
+}
+
+test('recovering cached line timing keeps an in-flight QQ word upgrade', () => {
+    const s = pendingQrcWithCachedLines()
+    const pending = s.request
+    s.duration = 100
+    s.checkDuration()
+    assert.equal(s.lines, s.cache.get(s.trackKey).lines)
+    assert.equal(s.lookupPending, false)
+    assert.equal(s.request, pending)
+    s.replyRpc('GetPlayLyricInfo', rpc({ lyric: qrc }))
+    assert.equal(s.selected.complete, true)
+    assert.equal(s.cache.get(s.trackKey).selected.marks, 2)
+    assert.equal(s.request, null)
+})
+
+test('a manual LRC still cancels a pending upgrade when cached lines recover', () => {
+    const s = pendingQrcWithCachedLines()
+    const pending = s.request
+    s.FileStore = { exists: () => true, read: () => '[00:01]Manual' }
+    s.duration = 100
+    s.checkDuration()
+    assert.equal(pending.aborted, true)
+    pending.reply(rpc({ lyric: qrc }))
+    assert.equal(s.lines[0].words, 'Manual')
+    assert.equal(s.selected, null)
+})
+
 function suspendedYrc(playing) {
     const s = fixture()
     s.scheduleRefresh = () => s.refresh()
@@ -548,6 +594,52 @@ function suspendedYrc(playing) {
     assert.equal(s.waitingForPlayback, !playing)
     return s
 }
+
+function finishSuspendedRetry(s, syncedLyrics) {
+    for (const part of ['musicu.fcg', 'smartbox', 'lyrics/search', 'man=yes', 'songsearch.kugou.com'])
+        s.reply(part, null, 404)
+    if (syncedLyrics) {
+        s.reply('lrclib.net', [{ trackName: 'Sample', artistName: 'Lyra', duration: 100, syncedLyrics }])
+    } else {
+        s.reply('lrclib.net', null, 404)
+        s.reply('search.kuwo.cn', null, 404)
+    }
+    assert.equal(s.request, null)
+}
+
+for (const fallback of [null, line]) {
+    test('suspended YRC survives a completed retry with ' + (fallback ? 'LRCLIB lines' : 'no lyrics'), () => {
+        for (const reload of [false, true]) {
+            const s = suspendedYrc(true)
+            const original = s.cache.get(s.trackKey)
+            s.reply('cloudsearch', null, 404)
+            finishSuspendedRetry(s, fallback)
+            assert.equal(s.lines.length, fallback ? 2 : 0)
+            const count = s.calls.length
+            if (reload)
+                s.refresh()
+            s.duration = 100
+            s.checkDuration()
+            assert.equal(s.lines, original.lines)
+            assert.equal(s.translationLines, original.translation)
+            assert.equal(s.selected.complete, true)
+            s.refresh()
+            assert.equal(s.lines, original.lines)
+            assert.equal(s.calls.length, count)
+        }
+    })
+}
+
+test('a conflict found during the completed retry rules out suspended YRC', () => {
+    const s = suspendedYrc(true)
+    s.reply('cloudsearch', search(ncm(10, 130000)))
+    finishSuspendedRetry(s)
+    s.duration = 100
+    s.checkDuration()
+    s.refresh()
+    assert.equal(s.selected, null)
+    assert.equal(s.lines.length, 0)
+})
 
 test('a paused track with no fallback restores cached YRC before playback resumes', () => {
     const s = suspendedYrc(false)
@@ -1154,6 +1246,38 @@ test('verified QQ detail completes earlier smartbox credits after an interrupted
     assert.equal(Qt.atob(params.singerName), 'Lyra, Vega')
     assert.equal(s.selected.complete, true)
     assert.equal(s.request, null)
+})
+
+test('QQ detail completes sparse singer credits using CV aliases in either order', () => {
+    for (const singer of [['角色（CV：Lyra）', 'Vega'], ['Vega', '角色（CV：Lyra）']]) {
+        const s = fixture({ target: { ...target, artists: ['Lyra', 'Vega'] }, preferredSource: 'qq' })
+        s.resolveCache({ lyric: line })
+        s.replyRpc('DoSearchForQQMusicLite', qqSearch({ ...qqSong, id: undefined }))
+        s.replyRpc('get_song_detail_yqq', rpc({ track_info: { ...duet, singer } }))
+        const params = s.replyRpc('GetPlayLyricInfo', rpc({ lyric: qrc }))
+        assert.equal(params.songID, 21)
+        assert.equal(s.selected.complete, true)
+        assert.equal(s.request, null)
+    }
+})
+
+test('QQ can fill a missing duet credit after a smartbox hit without duration', () => {
+    const s = interruptedDuet()
+    s.replyRpc('DoSearchForQQMusicLite', qqSearch({ ...qqSong, id: undefined }))
+    const singer = ['角色（CV：Lyra）', 'Vega']
+    s.replyRpc('get_song_detail_yqq', rpc({ track_info: { ...duet, singer } }))
+    const params = s.replyRpc('GetPlayLyricInfo', rpc({ lyric: qrc }))
+    assert.equal(Qt.atob(params.singerName), singer.join(', '))
+    assert.equal(s.selected.complete, true)
+})
+
+test('QQ detail cannot complete two earlier credits with a single CV alias', () => {
+    const s = fixture({ target: { ...target, artists: ['Lyra', 'Vega', 'Nova'] } })
+    const hit = { ...qqSong, id: undefined, singer: ['Lyra', '角色'] }
+    s.qqCandidates(qqSearch(hit))
+    s.completeQQCredits({ ...s.target, mid: 'm21', id: '21', artists: ['角色（CV：Lyra）', 'Vega', 'Nova'] })
+    const [earlier] = s.recordingsById.get('qqMusicId:m21').recordings
+    assert.deepEqual(Array.from(earlier.artists), hit.singer)
 })
 
 test('QQ detail cannot complete earlier credits using singers inherited from search', () => {
