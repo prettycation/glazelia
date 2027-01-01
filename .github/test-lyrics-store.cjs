@@ -26,6 +26,7 @@ const Codec = require('../widgets/Shared/LyricsCodec.mjs')
 // Exercise the actual lookup functions, including asynchronous request ownership.
 // The QML bindings and rendering are covered by the Windows smoke test.
 const qml = source('LyricsStore.qml')
+const dashboard = new vm.Script(qml.split('readonly property var dashboardLines: ')[1].split(/\r?\n\r?\n/)[0])
 const functions = qml.slice(qml.indexOf('    function cancel()'), qml.indexOf('    readonly property Process'))
     .replace(/: (?:bool|real|string|var|int)\b/g, '')
 const timeout = qml.slice(qml.indexOf('    readonly property Timer timeout:')).match(/onTriggered: \{([^}]+)\}/)[1]
@@ -89,6 +90,7 @@ function fixture(options = {}) {
     Object.defineProperty(s, 'target', { get: () => ({ ...metadata, duration: s.duration }) })
     Object.defineProperty(s, 'displayLines', { get: () =>
         s.heldLines || Timing.prepare(s.lines, s.romanizationLines, s.duration) })
+    Object.defineProperty(s, 'dashboardLines', { get: () => dashboard.runInContext(s) })
     vm.runInContext(functions + '\nfunction expire() {' + timeout + '}', s, { filename: 'LyricsStore.qml' })
     s.clearLyrics()
     s.reply = (part, data, status) => {
@@ -1048,9 +1050,7 @@ test('a failed upgrade preserves cached LRCLIB text until a replacement arrives'
     s.refresh()
     assert.equal(s.plainLyrics, '甲乙')
     s.startOnline()
-    for (let i = 0; s.request && i < 15; i++)
-        s.request.reply(null, 503)
-    assert.equal(s.request, null)
+    finishWithMisses(s, 503)
     assert.equal(s.plainLyrics, '甲乙')
     assert.equal(s.cache.get(s.trackKey).plain, '甲乙')
     for (const [text, expected] of [['   ', '甲乙'], ['丙丁', '丙丁']]) {
@@ -1061,6 +1061,72 @@ test('a failed upgrade preserves cached LRCLIB text until a replacement arrives'
     }
     s.offer({ lines: s.parseLrc(words) })
     assert.equal(s.plainLyrics, '')
+})
+
+function finishWithMisses(s, status = 404) {
+    for (let i = 0; s.request && i < 15; i++)
+        s.request.reply(null, status)
+    assert.equal(s.request, null)
+}
+
+function upgradePlainLyrics(duration = 100) {
+    let now = 0
+    const s = fixture({ preferredSource: 'amll', Date: { now: () => now } })
+    s.searchLrclib()
+    s.reply('lrclib.net', [{ trackName: 'Sample', artistName: 'Lyra', duration, plainLyrics: 'example' }])
+    s.reply('search.kuwo.cn', null)
+    now = 61000
+    s.refresh()
+    assert.equal(s.dashboardLines[0].text, 'example')
+    s.startOnline()
+    s.reply('lyrics/search', { data: { items: [{ ...upload, qqMusicIds: ['m21'] }] } })
+    s.reply('qqMusicId=m21', partialTtml)
+    assert.equal(s.dashboardLines.length, 2)
+    assert.equal(s.plainLyrics, '')
+    return s
+}
+
+test('rejecting a timed upgrade restores the plain lyrics on the dashboard and in the cache', () => {
+    const s = upgradePlainLyrics()
+    s.replyRpc('DoSearchForQQMusicLite', qqSearch({ ...qqSong, interval: 130 }))
+    assert.equal(s.lookupPending, false)
+    assert.equal(s.dashboardLines[0]?.text, 'example')
+    finishWithMisses(s, 503)
+    const cached = s.cache.get(s.trackKey)
+    assert.equal(cached.plain, 'example')
+    assert.equal(cached.plainRecording.duration, 100)
+    assert.equal(cached.selected, null)
+    s.refresh()
+    assert.equal(s.dashboardLines[0]?.text, 'example')
+    assert.equal(s.dashboardLines[0].time, -1)
+})
+
+test('plain lyrics survive caching and reloading a timed upgrade before it is rejected', () => {
+    const s = upgradePlainLyrics()
+    finishWithMisses(s)
+    const original = s.trackKey
+    s.trackKey = 'another track'
+    s.refresh()
+    s.finish()
+    assert.equal(s.cache.get(s.trackKey).plain, '')
+    s.trackKey = original
+    s.refresh()
+    assert.equal(s.dashboardLines.length, 2)
+    assert.equal(s.plainLyrics, '')
+    s.linkRecordings(['qqMusicId:m21'], QQ.normalize({ ...qqSong, interval: 130 }))
+    assert.equal(s.dashboardLines[0]?.text, 'example')
+})
+
+test('rejecting a timed upgrade rechecks the plain recording at the current duration', () => {
+    const s = upgradePlainLyrics(97)
+    s.duration = 103
+    s.checkDuration()
+    assert.equal(s.dashboardLines.length, 2)
+    s.replyRpc('DoSearchForQQMusicLite', qqSearch({ ...qqSong, interval: 130 }))
+    assert.equal(s.dashboardLines.length, 0)
+    assert.equal(s.lookupPending, true)
+    finishWithMisses(s, 503)
+    assert.equal(s.cache.get(s.trackKey).plain, '')
 })
 
 test('a preview cannot suppress the full recording or stop the lookup', () => {
@@ -1557,6 +1623,44 @@ test('a matching QQ search alias cannot bypass a detail cooldown', () => {
     s.reply('qqMusicId=m21', null)
     s.reply('qqMusicId=21', null)
     assert.match(s.request.url, /cloudsearch/)
+})
+
+test('a QQ search retry without a repeated title alias keeps lines and permits a later QRC upgrade', () => {
+    let now = 0
+    const s = fixture({ preferredSource: 'qq', Date: { now: () => now } })
+    const hit = { ...qqSong, title: '样本' }
+    const bilingual = { ...hit, name: 'Sample' }
+    s.lookup.restart = () => s.startOnline()
+    s.refresh()
+    s.replyRpc('DoSearchForQQMusicLite', qqSearch(bilingual))
+    s.replyRpc('GetPlayLyricInfo', rpc({ lyric: line }))
+    finishWithMisses(s)
+    const rows = s.lines
+    assert.equal(rows.length, 2)
+    now += 61000
+    s.refresh()
+    s.replyRpc('DoSearchForQQMusicLite', qqSearch(hit))
+    assert.equal(s.lines, rows)
+    s.replyRpc('GetPlayLyricInfo', null, 404)
+    finishWithMisses(s)
+    assert.equal(s.cache.get(s.trackKey).lines, rows)
+    now += 61000
+    s.refresh()
+    s.replyRpc('DoSearchForQQMusicLite', qqSearch(bilingual))
+    s.replyRpc('GetPlayLyricInfo', rpc({ lyric: qrc }))
+    assert.equal(s.selected.complete, true)
+    assert.equal(s.request, null)
+})
+
+test('QQ search aliases require both IDs and the full title and cannot override new evidence', () => {
+    const hit = { ...qqSong, title: '样本' }
+    for (const change of [{ mid: undefined }, { id: undefined }, { mid: 'm22' }, { id: 22 },
+        { title: '另一首歌' }, { title: '样本 (Live)' }, { name: 'Other' }, { interval: 130 }, { singer: 'Another' }]) {
+        const s = fixture()
+        s.qqCandidates(qqSearch({ ...hit, name: 'Sample' }))
+        assert.equal(s.qqCandidates(qqSearch({ ...hit, ...change })).length, 0)
+        assert.equal(Match.confidence(s.target, s.recordingsById.get('qqMusicId:m21').recordings), null)
+    }
 })
 
 test('QQ cannot borrow a search title alias over conflicting detail metadata', () => {
