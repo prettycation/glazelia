@@ -54,7 +54,7 @@ jobs:
   test:
     needs: prepare
     if: needs.prepare.outputs.changed == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -69,12 +69,14 @@ jobs:
           artifact-ids: ${{ needs.prepare.outputs.artifact }}
           merge-multiple: true
           path: ${{ runner.temp }}/candidate
-      - name: Test candidate libraries without write access
+      - name: Stage the candidate libraries
         shell: bash
         run: |
           cp "$RUNNER_TEMP/candidate/"{qrc.mjs,krc.mjs,pako.mjs,NOTICE.md} widgets/Shared/vendor/
           cp "$RUNNER_TEMP/candidate/sources.json" .github/lyrics-libraries/
-          node --test .github/test-lyrics*.cjs
+      - uses: ./.github/lyrics-libraries/qt
+      - name: Test candidate libraries in Node
+        run: node --test .github/test-lyrics*.cjs
 
   propose:
     needs: [prepare, test]

@@ -1,0 +1,15 @@
+name: Test lyrics in Qt
+description: Exercise the checked-out lyrics store and codecs against loopback fixtures
+runs:
+  using: composite
+  steps:
+    - name: Install Qt Quick Test
+      shell: bash
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y --no-install-recommends qt6-declarative-dev-tools \
+          qml6-module-qttest qml6-module-qtquick qml6-module-qtquick-window \
+          qml6-module-qtqml qml6-module-qtqml-models qml6-module-qtqml-workerscript
+    - name: Check compressed and plain lyrics in the QML store
+      shell: bash
+      run: node .github/lyrics-libraries/qt/loopback.cjs /usr/lib/qt6/bin/qmltestrunner

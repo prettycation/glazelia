@@ -1,0 +1,4 @@
+module Yasb
+singleton Environment 1.0 Environment.qml
+singleton FileStore 1.0 FileStore.qml
+Process 1.0 Process.qml

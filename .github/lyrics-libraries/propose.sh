@@ -50,6 +50,6 @@ fi
 gh pr create --repo "$GITHUB_REPOSITORY" --base "$BASE" --head "$branch" --title "$title" --body \
 "Updates the dependencies recorded in \`.github/lyrics-libraries/sources.json\` and their bundled files.
 
-The [update run]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID) checked the source archives, license notices and Node lyric tests.
+The [update run]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID) checked the source archives and license notices. The staged libraries passed the Qt loopback and Node lyric tests.
 
 Please review the upstream changes and Qt adaptations, then approve the Windows compatibility checks if prompted. Confirm the QRC and KRC probes pass before merging."
