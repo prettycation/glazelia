@@ -251,6 +251,15 @@ QtObject {
         return !(duration > 0) || (previous > 0 && Math.abs(previous - duration) <= 5)
     }
 
+    function fresh(cached: var): bool {
+        return cached?.at !== undefined && Date.now() - cached.at < 60000
+    }
+
+    function validInstrumental(cached: var): bool {
+        return !!cached?.pureRecordings && sameDuration(cached.duration) && fresh(cached)
+            && Match.confidence(target, cached.pureRecordings) === true
+    }
+
     function recheck(previous: var, freshGroup = null, atDuration = duration): var {
         if (!previous || !Selection.inRange(previous, atDuration))
             return null
@@ -374,7 +383,7 @@ QtObject {
 
     function checkDuration() {
         if (!sameDuration(lookupDuration) || (plainRecording && !Match.eligible(target, plainRecording))
-                || (pureRecordings && !Match.confidence(target, pureRecordings))) {
+                || (!lines.length && !!pureRecordings !== validInstrumental(cache.get(trackKey)))) {
             scheduleRefresh()
             return
         }
@@ -437,10 +446,10 @@ QtObject {
         }
         const cached = cache.get(trackKey)
         if (cached?.duration !== undefined && sameDuration(cached.duration)) {
-            const fresh = cached.at !== undefined && Date.now() - cached.at < 60000
             plainFallback = cached.plainFallback
-            if (fresh && cached.pureRecordings && Match.confidence(target, cached.pureRecordings)) {
+            if (validInstrumental(cached)) {
                 pureRecordings = cached.pureRecordings
+                updatePlain()
                 lookupPending = false
                 return
             }
@@ -450,8 +459,11 @@ QtObject {
                 reconsider(cached.selected ? cached : timedResult(), cached.fallbacks)
             if (!selected)
                 updatePlain()
-            const miss = !cached.selected && !cached.pureRecordings && !plainFallback
-            if (selected?.complete || (fresh && (selected || plainLyrics || miss))) {
+            // A suspended text warrants a lookup at the corrected duration.
+            // Once that lookup finishes, toggling lyrics must respect its retry time.
+            const miss = !cached.selected && !cached.pureRecordings && (!plainFallback || cached.duration === duration)
+            const reusePlain = !cached.plainPending && (plainLyrics || miss)
+            if (selected?.complete || (fresh(cached) && (selected || reusePlain))) {
                 lookupPending = false
                 return
             }
@@ -1201,6 +1213,15 @@ QtObject {
             const plain = ranked.find(result => typeof result.plain === "string" && result.plain.trim())
             if (plain) {
                 store.plainFallback = { text: plain.plain.trim(), recording: Match.recording(plain) }
+                // Kuwo can still be pending when the player corrects its duration.
+                // Keep earlier recording evidence, but its timestamp cannot
+                // cover this candidate until finish() replaces the entry.
+                const cached = store.cache.get(store.trackKey)
+                const entry = cached?.duration !== undefined && store.sameDuration(cached.duration)
+                    ? cached : { duration: store.duration, fallbacks: store.fallbacks, recordingsById: store.recordingsById }
+                entry.plainFallback = store.plainFallback
+                entry.plainPending = true
+                store.cacheTrack(entry)
                 store.updatePlain()
             }
             if (store.leadArtist)

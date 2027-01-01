@@ -27,7 +27,8 @@ const Codec = require('../widgets/Shared/LyricsCodec.mjs')
 // The QML bindings and rendering are covered by the Windows smoke test.
 const qml = source('LyricsStore.qml')
 const dashboard = new vm.Script(qml.split('readonly property var dashboardLines: ')[1].split(/\r?\n\r?\n/)[0])
-const functions = qml.slice(qml.indexOf('    function cancel()'), qml.indexOf('    readonly property Process'))
+const functions = qml.slice(qml.indexOf('    function scheduleRefresh()'), qml.indexOf('    readonly property Timer refreshTimer:'))
+    + qml.slice(qml.indexOf('    function cancel()'), qml.indexOf('    readonly property Process'))
     .replace(/: (?:bool|real|string|var|int)\b/g, '')
 const timeout = qml.slice(qml.indexOf('    readonly property Timer timeout:')).match(/onTriggered: \{([^}]+)\}/)[1]
 const target = { title: 'Sample', artists: ['Lyra'], album: '', duration: 100 }
@@ -86,6 +87,7 @@ function fixture(options = {}) {
         neteaseApi: '', request: null, lookupPending: true, retryLocalCache: false, ...options
     })
     s.store = s
+    s.refreshTimer = { restart: () => s.refresh() }
     const metadata = s.target
     Object.defineProperty(s, 'target', { get: () => ({ ...metadata, duration: s.duration }) })
     Object.defineProperty(s, 'displayLines', { get: () =>
@@ -1069,6 +1071,102 @@ function finishWithMisses(s, status = 404) {
     assert.equal(s.request, null)
 }
 
+test('a completed miss with suspended plain text keeps its retry deadline across toggles', () => {
+    let now = 0
+    const s = fixture({ Date: { now: () => now } })
+    s.lookup.restart = () => s.startOnline()
+    s.searchLrclib()
+    s.reply('lrclib.net', [{ trackName: 'Sample', artistName: 'Lyra', duration: 97, plainLyrics: 'example' }])
+    s.reply('search.kuwo.cn', null)
+    now = 5000
+    s.duration = 103
+    s.refresh()
+    assert.equal(s.dashboardLines.length, 0)
+    assert.match(s.request.url, /cloudsearch/)
+    finishWithMisses(s)
+    const count = s.calls.length
+    const at = s.cache.get(s.trackKey).at
+    assert.equal(at, now)
+    for (const elapsed of [1, 30000, 59999]) {
+        now = at + elapsed
+        s.enabled = false
+        s.scheduleRefresh()
+        s.enabled = true
+        s.scheduleRefresh()
+        assert.equal(s.calls.length, count)
+        assert.equal(s.lookupPending, false)
+        assert.equal(s.cache.get(s.trackKey).at, at)
+    }
+    s.duration = 100
+    s.checkDuration()
+    assert.equal(s.dashboardLines[0]?.text, 'example')
+    assert.equal(s.calls.length, count)
+    s.duration = 103
+    s.checkDuration()
+    assert.equal(s.dashboardLines.length, 0)
+    assert.equal(s.calls.length, count)
+    now = at + 60000
+    s.refresh()
+    assert.match(s.request.url, /cloudsearch/)
+})
+
+test('a first plain result survives a duration refresh while Kuwo is still pending', () => {
+    const s = fixture()
+    let scheduled = false
+    s.lookup = { restart() { scheduled = true }, stop() { scheduled = false } }
+    s.refresh()
+    s.searchLrclib()
+    s.reply('lrclib.net', [{ trackName: 'Sample', artistName: 'Lyra', duration: 97, plainLyrics: 'example' }])
+    const pending = s.request
+    assert.match(pending.url, /search.kuwo.cn/)
+    assert.equal(s.dashboardLines[0]?.text, 'example')
+    s.duration = 103
+    s.checkDuration()
+    assert.equal(pending.aborted, true)
+    assert.equal(s.dashboardLines.length, 0)
+    assert.equal(s.cache.get(s.trackKey)?.at, undefined)
+    assert.equal(scheduled, true)
+    s.duration = 100
+    s.checkDuration()
+    assert.equal(s.dashboardLines[0]?.text, 'example')
+    assert.equal(s.plainRecording.duration, 97)
+    assert.equal(scheduled, true)
+    s.startOnline()
+    finishWithMisses(s, 503)
+    assert.equal(s.cache.get(s.trackKey).plain, 'example')
+    s.refresh()
+    assert.equal(s.dashboardLines[0]?.text, 'example')
+    assert.equal(scheduled, false)
+})
+
+test('a replacement plain result cannot inherit the completed lookup time while Kuwo is pending', () => {
+    const s = fixture()
+    s.lookup.restart = () => s.startOnline()
+    s.searchLrclib()
+    s.reply('lrclib.net', [{ trackName: 'Sample', artistName: 'Lyra', duration: 97, plainLyrics: 'first' }])
+    s.reply('search.kuwo.cn', null)
+    s.duration = 103
+    s.refresh()
+    for (let i = 0; i < 15 && s.request && !s.request.url.includes('lrclib.net'); i++)
+        s.request.reply(null, 404)
+    s.reply('lrclib.net', [{ trackName: 'Sample', artistName: 'Lyra', duration: 106, plainLyrics: 'second' }])
+    assert.match(s.request.url, /search.kuwo.cn/)
+    assert.equal(s.dashboardLines[0]?.text, 'second')
+    s.duration = 100
+    s.checkDuration()
+    assert.equal(s.dashboardLines.length, 0)
+    assert.match(s.request?.url || '', /cloudsearch/)
+    const retry = s.request
+    s.duration = 103
+    s.checkDuration()
+    assert.equal(s.dashboardLines[0]?.text, 'second')
+    assert.equal(s.request, retry)
+    finishWithMisses(s)
+    s.refresh()
+    assert.equal(s.request, null)
+    assert.equal(s.dashboardLines[0]?.text, 'second')
+})
+
 function upgradePlainLyrics(duration = 100) {
     let now = 0
     const s = fixture({ preferredSource: 'amll', Date: { now: () => now } })
@@ -1212,6 +1310,33 @@ test('plain lyrics return when a duration correction invalidates the instrumenta
     assert.equal(s.pureRecordings, null)
     assert.equal(s.dashboardLines[0]?.text, 'example')
     assert.equal(s.cache.get(s.trackKey).plain, 'example')
+})
+
+test('a fresh instrumental verdict hides plain lyrics again when the duration recovers', () => {
+    const s = instrumentalAfterPlain(97000)
+    const cached = s.cache.get(s.trackKey)
+    const at = cached.at
+    const count = s.calls.length
+    s.duration = 104
+    s.checkDuration()
+    assert.equal(s.dashboardLines[0]?.text, 'example')
+    assert.equal(cached.plain, 'example')
+    s.duration = 100
+    s.checkDuration()
+    assert.ok(s.pureRecordings)
+    assert.equal(s.dashboardLines.length, 0)
+    assert.equal(s.plainRecording, null)
+    assert.equal(cached.plain, '')
+    assert.equal(cached.plainRecording, null)
+    assert.equal(cached.at, at)
+    assert.equal(s.calls.length, count)
+    cached.at -= 60000
+    s.duration = 101
+    s.checkDuration()
+    assert.equal(s.pureRecordings, null)
+    assert.equal(s.dashboardLines[0]?.text, 'example')
+    assert.equal(cached.plain, 'example')
+    assert.match(s.request.url, /cloudsearch/)
 })
 
 test('a preview cannot suppress the full recording or stop the lookup', () => {
